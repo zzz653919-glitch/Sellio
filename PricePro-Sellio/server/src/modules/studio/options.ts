@@ -1,3 +1,5 @@
+import { directionPrompt, STYLE_FAMILIES, type Direction, type UsedStyle } from "../../services/styleEngine.js";
+
 export const CATEGORIES = [
   "Electronics", "Fashion & Apparel", "Beauty & Cosmetics", "Home & Kitchen", "Food & Beverage",
   "Sports & Outdoors", "Toys & Games", "Jewelry & Accessories", "Furniture", "Automotive",
@@ -69,7 +71,10 @@ export function buildPrompt(input: {
   lighting: LightingKey;
   brandColor?: string;
   instructions?: string;
+  /** A fresh creative direction (Dynamic Creative Style Engine) — used when the style is left to the AI. */
+  creativeStyle?: UsedStyle;
 }) {
+  const direction = input.style === "auto" && input.creativeStyle?.family && input.creativeStyle.family in STYLE_FAMILIES ? directionPrompt(input.creativeStyle as Direction) : "";
   const bg =
     input.background === "solid_color" && input.brandColor
       ? `solid ${input.brandColor} backdrop`
@@ -81,7 +86,7 @@ export function buildPrompt(input: {
         ? `Create a professional advertising image of the product shown in the input photo ("${input.productName}").`
         : "Create a professional advertising image of the product shown in the input photo. First recognise what the product is.",
       "Keep the product exactly as it is in the photo — same shape, proportions, colours, materials, logos and printed text. Do not add, remove or alter product details.",
-      "You are the art director: choose the advertising style, background scene, surface, props, colour palette, lighting and camera angle that make this particular product look most attractive and premium, ready for an Instagram / Telegram ad in Uzbekistan.",
+      direction || "You are the art director: choose the advertising style, background scene, surface, props, colour palette, lighting and camera angle that make this particular product look most attractive and premium, ready for an Instagram / Telegram ad in Uzbekistan.",
       "Composition: the product is the clear hero, sharp focus, photorealistic, high-end commercial quality, leave some calm space around it for a headline. No added text, captions, watermarks or logos other than those on the product.",
       input.brandColor ? `Use ${input.brandColor} as an accent colour.` : "",
       input.instructions ? `Additional instructions: ${input.instructions}` : "",
@@ -90,7 +95,7 @@ export function buildPrompt(input: {
   return [
     `Create a professional advertising image of the product shown in the input photo: "${input.productName || "the product"}" (category: ${input.category}).`,
     "Keep the product exactly as it is in the photo — same shape, proportions, colours, materials, logos and printed text. Do not add, remove or alter product details.",
-    `Style: ${STYLES[input.style].prompt}.`,
+    direction || `Style: ${STYLES[input.style].prompt}.`,
     `Background: ${bg}.`,
     `Lighting: ${LIGHTING[input.lighting]}.`,
     input.brandColor && input.background !== "solid_color" ? `Use ${input.brandColor} as an accent colour in the scene.` : "",

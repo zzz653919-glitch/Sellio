@@ -128,7 +128,17 @@ usersAdminRouter.get("/users/:id", requirePermission("users.view"), async (req, 
   });
 });
 
-const planSchema = z.object({ plan: z.enum(["free", "pro", "max"]), password: z.string().min(1), note: z.string().trim().max(300).optional() });
+const planSchema = z.object({
+  plan: z.enum(["free", "pro", "max"]),
+  /** How long a paid plan lasts; when it ends the user returns to Free. "forever": until changed again. */
+  duration: z.enum(["forever", "1m", "3m", "6m", "12m", "until"]).default("forever"),
+  /** With duration "until": the last moment of the plan (the app sends the end of the chosen day). */
+  until: z.iso.datetime({ offset: true }).optional(),
+  password: z.string().min(1),
+  note: z.string().trim().max(300).optional(),
+});
+
+const MONTHS = { "1m": 1, "3m": 3, "6m": 6, "12m": 12 } as const;
 
 /** Manual plan assignment (no payment is created or implied; marked as admin-assigned). */
 usersAdminRouter.post("/users/:id/plan", requirePermission("users.manage"), async (req, res) => {
@@ -136,18 +146,37 @@ usersAdminRouter.post("/users/:id/plan", requirePermission("users.manage"), asyn
   const b = parseBody(req, planSchema);
   await confirmPassword(req, b.password);
   const t = await target(id);
-  if (t.plan === b.plan) throw badRequest(`The user is already on the ${b.plan} plan.`);
+  let end: string | null = null;
+  if (b.plan !== "free") {
+    if (b.duration === "until") {
+      if (!b.until) throw badRequest("Choose the end date.");
+      if (Date.parse(b.until) <= Date.now()) throw badRequest("The end date must be in the future.");
+      end = new Date(b.until).toISOString();
+    } else if (b.duration !== "forever") {
+      const d = new Date();
+      d.setUTCMonth(d.getUTCMonth() + MONTHS[b.duration]);
+      end = d.toISOString();
+    }
+  }
+  const cur = await get<{ current_period_end: string | null; provider: string | null }>("SELECT current_period_end, provider FROM subscriptions WHERE user_id = ?", id);
+  if (t.plan === b.plan && (b.plan === "free" || (cur?.provider === "admin" && (cur.current_period_end ?? null) === end))) {
+    throw badRequest(`The user is already on the ${b.plan} plan.`);
+  }
   const now = nowIso();
   await transaction([
-    ["UPDATE users SET plan = ?, plan_source = 'admin', updated_at = ? WHERE id = ?", b.plan, now, id],
-    [`INSERT INTO subscriptions (user_id, plan, status, provider, updated_at) VALUES (?, ?, 'active', 'admin', ?)
+    ["UPDATE users SET plan = ?, plan_source = ?, updated_at = ? WHERE id = ?", b.plan, b.plan === "free" ? null : "admin", now, id],
+    // The end date is always replaced, so an earlier paid period can never end this plan.
+    [`INSERT INTO subscriptions (user_id, plan, status, provider, current_period_end, cancel_at_period_end, updated_at) VALUES (?, ?, 'active', 'admin', ?, 0, ?)
       ON CONFLICT(user_id) DO UPDATE SET plan = excluded.plan, status = 'active',
-      provider = 'admin', updated_at = excluded.updated_at`, id, b.plan, now],
-    ["INSERT INTO subscription_events (id,user_id,type,plan,provider_ref,created_at) VALUES (?,?,?,?,?,?)", newId(), id, "admin_assigned", b.plan, `admin:${currentUser(req).email}`, now],
+      provider = 'admin', current_period_end = excluded.current_period_end, cancel_at_period_end = 0, updated_at = excluded.updated_at`, id, b.plan, end, now],
+    ["INSERT INTO subscription_events (id,user_id,type,plan,provider_ref,created_at) VALUES (?,?,?,?,?,?)", newId(), id, "admin_assigned", b.plan, `admin:${currentUser(req).email}${end ? ` until ${end}` : ""}`, now],
   ]);
-  await notify(id, "account", `You are now on the ${getPlans()[b.plan].name} plan`, b.plan === "free" ? "An administrator moved your account to the Free plan." : `An administrator gave your account the ${getPlans()[b.plan].name} plan.`);
-  await logAudit(req, "user.plan_assigned", { type: "user", id }, `Plan of ${t.email}: ${t.plan} → ${b.plan}`, { note: b.note });
-  res.json({ ok: true, warning: null });
+  const name = getPlans()[b.plan].name;
+  await notify(id, "account", `You are now on the ${name} plan`,
+    b.plan === "free" ? "An administrator moved your account to the Free plan."
+      : end ? `An administrator gave your account the ${name} plan until ${end.slice(0, 10)}.` : `An administrator gave your account the ${name} plan.`);
+  await logAudit(req, "user.plan_assigned", { type: "user", id }, `Plan of ${t.email}: ${t.plan} → ${b.plan}${end ? ` until ${end.slice(0, 10)}` : b.plan === "free" ? "" : " (no end date)"}`, { note: b.note, until: end });
+  res.json({ ok: true, warning: null, periodEnd: end });
 });
 
 const suspendSchema = z.object({ reason: z.string().trim().min(3, "Write a reason").max(300) });

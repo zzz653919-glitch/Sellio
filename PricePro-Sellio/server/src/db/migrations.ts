@@ -838,4 +838,71 @@ ALTER TABLE projects_v21 RENAME TO projects;
 CREATE INDEX idx_projects_user ON projects(user_id, created_at);
 `,
   },
+  {
+    // Smart Product Scene Generator: projects (photo, AI product analysis, scene settings = "Scene Memory")
+    // and their generated images; kept in My Projects.
+    version: 22,
+    sql: `
+CREATE TABLE scene_projects (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  upload_id TEXT NOT NULL,
+  product_key TEXT NOT NULL DEFAULT '',
+  analysis_json TEXT,
+  config_json TEXT NOT NULL DEFAULT '{}',
+  settings_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX idx_scene_projects_user ON scene_projects(user_id, updated_at);
+CREATE TABLE scene_items (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES scene_projects(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  generation_id TEXT NOT NULL,
+  config_json TEXT NOT NULL DEFAULT '{}',
+  prompt TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_scene_items_project ON scene_items(project_id, created_at);
+CREATE TABLE projects_v22 (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  type TEXT NOT NULL CHECK (type IN ('advertisement','forecast','price_comparison','card_session','angle_session','scene_project')),
+  ref_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (user_id, type, ref_id)
+);
+INSERT INTO projects_v22 (id, user_id, type, ref_id, title, created_at, updated_at)
+  SELECT id, user_id, type, ref_id, title, created_at, updated_at FROM projects;
+DROP TABLE projects;
+ALTER TABLE projects_v22 RENAME TO projects;
+CREATE INDEX idx_projects_user ON projects(user_id, created_at);
+`,
+  },
+  {
+    // Virtual try-on projects live with the smart-scene projects (kind = 'tryon') and are kept in My Projects.
+    version: 23,
+    sql: `
+ALTER TABLE scene_projects ADD COLUMN kind TEXT NOT NULL DEFAULT 'scene';
+CREATE TABLE projects_v23 (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  type TEXT NOT NULL CHECK (type IN ('advertisement','forecast','price_comparison','card_session','angle_session','scene_project','tryon_project')),
+  ref_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (user_id, type, ref_id)
+);
+INSERT INTO projects_v23 (id, user_id, type, ref_id, title, created_at, updated_at)
+  SELECT id, user_id, type, ref_id, title, created_at, updated_at FROM projects;
+DROP TABLE projects;
+ALTER TABLE projects_v23 RENAME TO projects;
+CREATE INDEX idx_projects_user ON projects(user_id, created_at);
+`,
+  },
 ];

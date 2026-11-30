@@ -1,4 +1,5 @@
-import { Download, Search } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Download, Gift, Search } from "lucide-react";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ErrorAlert } from "../../components/shared";
@@ -8,6 +9,7 @@ import { useI18n } from "../../lib/i18n";
 import { useDebounced } from "../../lib/hooks";
 import { downloadUrl, Pager, ROLE_LABEL, Section, Table, useCan, useList, type Role } from "../ui";
 import { planTone } from "../../lib/types";
+import { AssignPlanModal } from "../PlanModal";
 
 type Row = { id: string; email: string; name: string; plan: string; status: string; verified: boolean; createdAt: string; role: Role | null; lastActive: string | null; openFlags: number };
 
@@ -16,6 +18,8 @@ export default function UsersPage() {
   const can = useCan();
   const [params, setParams] = useSearchParams();
   const [q, setQ] = useState(params.get("q") ?? "");
+  const [give, setGive] = useState<Row | null>(null);
+  const qc = useQueryClient();
   const dq = useDebounced(q, 300);
   const f = { plan: params.get("plan") ?? "", status: params.get("status") ?? "", role: params.get("role") ?? "", flagged: params.get("flagged") ?? "", verified: params.get("verified") ?? "", sort: params.get("sort") ?? "newest" };
   const page = Number(params.get("page") ?? 1);
@@ -43,7 +47,7 @@ export default function UsersPage() {
       </Section>
       <Section title={t("Registered users")}>
         {list.error && <ErrorAlert error={list.error} />}
-        <Table head={[t("User"), t("Plan"), t("Status"), t("Role"), t("Registered"), t("Last active")]} empty={list.data?.items.length === 0}>
+        <Table head={[t("User"), t("Plan"), t("Status"), t("Role"), t("Registered"), t("Last active"), ...(can("users.manage") ? [""] : [])]} empty={list.data?.items.length === 0}>
           {(list.data?.items ?? []).map((u) => (
             <tr key={u.id}>
               <td><Link to={`/admin/users/${u.id}`} className="font-medium hover:underline">{u.name}</Link><span className="block text-xs muted">{u.email}{!u.verified && ` · ${t("not verified")}`}</span></td>
@@ -52,11 +56,13 @@ export default function UsersPage() {
               <td>{u.role ? <Badge tone="brand">{t(ROLE_LABEL[u.role])}</Badge> : <span className="muted">—</span>}</td>
               <td title={fmtDateTime(u.createdAt)}>{new Date(u.createdAt).toLocaleDateString()}</td>
               <td>{u.lastActive ? timeAgo(u.lastActive) : <span className="muted">—</span>}</td>
+              {can("users.manage") && <td className="text-right"><Button size="sm" variant="secondary" icon={<Gift className="h-3.5 w-3.5" />} onClick={() => setGive(u)} data-testid="row-give-plan">{t("Give a plan")}</Button></td>}
             </tr>
           ))}
         </Table>
         {list.data && <Pager page={list.data.page} limit={list.data.limit} total={list.data.total} onPage={(p) => set("page", String(p))} />}
       </Section>
+      <AssignPlanModal open={Boolean(give)} user={give} onClose={() => setGive(null)} onDone={() => { setGive(null); void qc.invalidateQueries({ queryKey: ["admin-users"] }); }} />
     </div>
   );
 }

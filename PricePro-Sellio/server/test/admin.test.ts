@@ -77,6 +77,28 @@ test("user management: search, profile, plan, suspend, reactivate, delete, CSV e
   assert.equal(events[0].type, "admin_assigned");
   assert.equal(events[0].amountCents, null, "no payment is invented");
 
+  // a plan for a set time: Max for 1 month, then a fixed end date; when it ends the user returns to Free
+  const max = await sa.client.post(`/api/admin/users/${u.user.id}/plan`, { plan: "max", duration: "1m", password: "secret123" });
+  assert.equal(max.status, 200, JSON.stringify(max.data));
+  const days = (Date.parse(max.data.periodEnd) - Date.now()) / 86_400_000;
+  assert.ok(days > 27 && days < 32, String(days));
+  assert.equal((await u.client.get("/api/dashboard")).data.usage.plan, "max");
+  assert.equal((await sa.client.post(`/api/admin/users/${u.user.id}/plan`, { plan: "max", duration: "until", password: "secret123" })).status, 400, "an end date is needed");
+  assert.equal((await sa.client.post(`/api/admin/users/${u.user.id}/plan`, { plan: "max", duration: "until", until: "2020-01-01T23:59:59+05:00", password: "secret123" })).status, 400, "not in the past");
+  const until = new Date(Date.now() + 10 * 86_400_000).toISOString();
+  const ext = await sa.client.post(`/api/admin/users/${u.user.id}/plan`, { plan: "max", duration: "until", until, password: "secret123" });
+  assert.equal(ext.status, 200, "the same plan with a new end date");
+  assert.equal(ext.data.periodEnd, until);
+  assert.equal((await sa.client.post(`/api/admin/users/${u.user.id}/plan`, { plan: "pro", password: "wrong-pass" })).status >= 400, true, "the admin's password is checked");
+  await run("UPDATE subscriptions SET current_period_end = ? WHERE user_id = ?", new Date(Date.now() - 1000).toISOString(), u.user.id);
+  assert.equal((await u.client.get("/api/dashboard")).data.usage.plan, "free", "an ended plan returns to Free");
+  const note = (await u.client.get("/api/notifications")).data.items[0];
+  assert.match(note.body, /given by an administrator has ended/);
+  // forever (no end date)
+  const pro = await sa.client.post(`/api/admin/users/${u.user.id}/plan`, { plan: "pro", password: "secret123" });
+  assert.equal(pro.data.periodEnd, null);
+  assert.equal((await u.client.get("/api/dashboard")).data.usage.plan, "pro");
+
   assert.equal((await sa.client.post(`/api/admin/users/${sa.user.id}/suspend`, { reason: "test it" })).status, 400);
   assert.equal((await sa.client.post(`/api/admin/users/${u.user.id}/suspend`, { reason: "Fraud reports" })).status, 200);
   assert.equal((await u.client.get("/api/dashboard")).status, 401, "suspended user is signed out");

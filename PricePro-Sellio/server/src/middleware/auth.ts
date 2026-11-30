@@ -63,7 +63,7 @@ export async function loadSession(req: Request, _res: Response, next: NextFuncti
     const row = await get<Omit<AuthUser, "admin_totp"> & { session_id: string; expires_at: string; last_seen_at: string; status: string; totp_enabled_at: string | null; manual_end: string | null }>(
       `SELECT u.id, u.email, u.first_name, u.last_name, u.avatar_key, u.email_verified_at, u.plan, u.created_at, u.status,
               s.id AS session_id, s.expires_at, s.last_seen_at, s.admin_mfa_at, a.role AS admin_role, a.totp_enabled_at,
-              CASE WHEN sub.provider = 'manual' AND sub.status = 'active' THEN sub.current_period_end END AS manual_end
+              CASE WHEN sub.provider IN ('manual','admin') AND sub.status = 'active' THEN sub.current_period_end END AS manual_end
          FROM sessions s JOIN users u ON u.id = s.user_id LEFT JOIN admin_roles a ON a.user_id = u.id
          LEFT JOIN subscriptions sub ON sub.user_id = u.id WHERE s.id = ?`,
       id,
@@ -73,7 +73,7 @@ export async function loadSession(req: Request, _res: Response, next: NextFuncti
       await run("DELETE FROM sessions WHERE user_id = ?", row.id);
     } else if (row && row.expires_at > nowIso()) {
       const { session_id, expires_at: _e, last_seen_at, status: _s, totp_enabled_at, manual_end, ...user } = row;
-      // A card-paid plan ends at its period end: the user returns to Free on the next request.
+      // A paid or admin-given plan ends at its period end: the user returns to Free on the next request.
       if (manual_end && manual_end <= nowIso() && user.plan !== "free") {
         const { expireManualPlan } = await import("../services/payments.js");
         if (await expireManualPlan(user.id)) user.plan = "free";

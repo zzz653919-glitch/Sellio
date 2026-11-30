@@ -74,14 +74,15 @@ function TwoFactor() {
   );
 }
 
-type S = { registrationOpen: boolean; maintenance: { enabled: boolean; message: string }; requireAdmin2fa: boolean; accountEmails: boolean; defaultTimezone: string; manualPayment: { enabled: boolean; cardNumber: string; cardholder: string; bank: string; cardType: string; uzsPerUsd: number }; ai: { imageModel: string | null; textProvider: "gemini" | "openai" | null; openaiTextModel: string | null; geminiModel: string | null } };
+type S = { registrationOpen: boolean; maintenance: { enabled: boolean; message: string }; requireAdmin2fa: boolean; accountEmails: boolean; defaultTimezone: string; manualPayment: { enabled: boolean; cardNumber: string; cardholder: string; bank: string; cardType: string; uzsPerUsd: number }; ai: { imageModel: string | null; textProvider: "gemini" | "openai" | null; openaiTextModel: string | null; geminiModel: string | null }; marketplaceSpecs?: Record<string, Partial<Spec>> };
+type Spec = { label: string; ratio: "1:1" | "3:4" | "4:5" | "2:3"; background: string; fill: number; shadow: "none" | "soft"; modelPhotos: boolean; size: string };
 type Sys = { platform: string; database: { ok: boolean; driver: string; error: string | null }; storage: { ok: boolean; driver: string }; email: { ok: boolean; settings: unknown }; integrations: { name: string; configured: boolean; envVar: string; lastSuccess: string | null; lastFailure: string | null }[] };
 
 function PlatformSettings() {
   const { t } = useI18n();
   const toast = useToast();
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ["admin-settings"], queryFn: () => get<{ settings: S }>("/admin/settings") });
+  const q = useQuery({ queryKey: ["admin-settings"], queryFn: () => get<{ settings: S; marketplaceDefaults?: Record<string, Spec> }>("/admin/settings") });
   const [draft, setDraft] = useState<S | null>(null);
   const [confirm, setConfirm] = useState(false);
   const save = useMutation({
@@ -94,6 +95,12 @@ function PlatformSettings() {
   const edit = (patch: Partial<S>) => setDraft({ ...s, ...patch });
   const ai = (patch: Partial<S["ai"]>) => edit({ ai: { ...s.ai, ...patch } });
   const mp = (patch: Partial<S["manualPayment"]>) => edit({ manualPayment: { ...s.manualPayment, ...patch } });
+  const defaults = q.data!.marketplaceDefaults ?? {};
+  const specOf = (k: string): Spec => ({ ...defaults[k], ...(s.marketplaceSpecs?.[k] ?? {}) } as Spec);
+  const spec = (k: string, patch: Partial<Spec>) => {
+    const { label: _l, size: _s, ...cur } = { ...specOf(k), ...patch };
+    edit({ marketplaceSpecs: { ...(s.marketplaceSpecs ?? {}), [k]: cur } });
+  };
   return (
     <Section title={t("Platform settings")}>
       <div className="space-y-4">
@@ -105,6 +112,31 @@ function PlatformSettings() {
         <Field label={t("Default time zone for limit resets")} hint={t("Used for users who have not chosen their own time zone. Each plan's reset schedule (daily or monthly) is set in Subscriptions → Plans.")}>
           <Select value={s.defaultTimezone} onChange={(e) => edit({ defaultTimezone: e.target.value })} options={timezoneOptions(s.defaultTimezone).map((z) => ({ value: z, label: z.replace(/_/g, " ") }))} />
         </Field>
+        {Object.keys(defaults).length > 0 && (
+          <div className="space-y-3 rounded-xl border border-slate-200 p-4 dark:border-slate-800" data-testid="admin-market-specs">
+            <p className="text-sm font-semibold">{t("Marketplace image rules")}</p>
+            <p className="text-xs muted">{t("Used by Marketplace mode in the AI Product Studio. Platforms change their rules from time to time — update them here.")}</p>
+            <div className="space-y-2">
+              {Object.keys(defaults).map((k) => {
+                const v = specOf(k);
+                return (
+                  <div key={k} className="grid grid-cols-2 items-end gap-2 rounded-lg bg-slate-50 p-2 text-xs sm:grid-cols-6 dark:bg-slate-800/50" data-platform={k}>
+                    <p className="col-span-2 font-semibold sm:col-span-1">{t(v.label)}<span className="block font-normal muted">{v.size}</span></p>
+                    <label className="space-y-0.5"><span className="muted">{t("Ratio")}</span>
+                      <Select value={v.ratio} onChange={(e) => spec(k, { ratio: e.target.value as Spec["ratio"] })} options={["1:1", "3:4", "4:5", "2:3"].map((r) => ({ value: r, label: r }))} /></label>
+                    <label className="space-y-0.5"><span className="muted">{t("Background")}</span>
+                      <input type="color" value={v.background} onChange={(e) => spec(k, { background: e.target.value.toUpperCase() })} className="h-10 w-full cursor-pointer rounded-lg border border-slate-200 dark:border-slate-700" aria-label={t("Background")} /></label>
+                    <label className="space-y-0.5"><span className="muted">{t("Product fill %")}</span>
+                      <Input type="number" min={50} max={95} value={v.fill} onChange={(e) => spec(k, { fill: Math.max(50, Math.min(95, Number(e.target.value) || 85)) })} /></label>
+                    <label className="space-y-0.5"><span className="muted">{t("Shadow")}</span>
+                      <Select value={v.shadow} onChange={(e) => spec(k, { shadow: e.target.value as Spec["shadow"] })} options={[{ value: "soft", label: t("soft shadow") }, { value: "none", label: t("no shadow") }]} /></label>
+                    <label className="flex items-center gap-1.5 pb-2"><input type="checkbox" className="accent-brand-600" checked={v.modelPhotos} onChange={(e) => spec(k, { modelPhotos: e.target.checked })} />{t("Model photos allowed")}</label>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
         <div className="space-y-3 rounded-xl border border-slate-200 p-4 dark:border-slate-800">
           <p className="text-sm font-semibold">{t("Card payments")}</p>
           <Toggle checked={s.manualPayment.enabled} onChange={(v) => mp({ enabled: v })} label={t("Users can pay by card and upload a receipt")} />

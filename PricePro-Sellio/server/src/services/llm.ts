@@ -8,7 +8,11 @@ import { recordApiCall } from "./apiLog.js";
 import { settings } from "./settings.js";
 
 export type ChatMessage = { role: "user" | "assistant"; content: string; images?: { mime: string; data: Buffer }[] };
-export type CompleteInput = { system: string; messages: ChatMessage[]; json?: boolean; maxTokens?: number };
+export type CompleteInput = {
+  system: string; messages: ChatMessage[]; json?: boolean; maxTokens?: number;
+  /** Ask this provider first when its key is set (e.g. OpenAI vision for product photos); the other is the fallback. */
+  prefer?: "openai" | "gemini";
+};
 
 type FetchFn = typeof fetch;
 let fetchOverride: FetchFn | null = null;
@@ -122,7 +126,8 @@ export async function complete(input: CompleteInput): Promise<string> {
   const attempts: { name: string; run: () => Promise<string> }[] = [];
   const gem = geminiChain.map((m) => ({ name: m, run: () => callGemini(m, input) }));
   const oa = { name: openaiModel, run: () => callOpenAI(openaiModel, input) };
-  if (p.name === "gemini") { attempts.push(gem[0], gem[0], ...gem.slice(1)); if (config.OPENAI_API_KEY) attempts.push(oa); }
+  const first = input.prefer === "openai" && config.OPENAI_API_KEY ? "openai" : input.prefer === "gemini" && config.GEMINI_API_KEY ? "gemini" : p.name;
+  if (first === "gemini") { attempts.push(gem[0], gem[0], ...gem.slice(1)); if (config.OPENAI_API_KEY) attempts.push(oa); }
   else { attempts.push(oa, oa); if (config.GEMINI_API_KEY) attempts.push(...gem); }
 
   let last: Busy | null = null;

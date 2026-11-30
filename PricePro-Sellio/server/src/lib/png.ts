@@ -71,6 +71,18 @@ export function encodePng(img: Rgba): Buffer {
   return Buffer.concat([SIG, chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(raw, { level: 6 })), chunk("IEND", Buffer.alloc(0))]);
 }
 
+/** Centre-crops the image to the ratio rw:rh (keeps the full width or the full height). */
+export function cropToRatio(img: Rgba, rw: number, rh: number): Rgba {
+  const { width: w, height: h, data } = img;
+  let cw = w, ch = Math.round((w * rh) / rw);
+  if (ch > h) { ch = h; cw = Math.round((h * rw) / rh); }
+  if (cw === w && ch === h) return img;
+  const x0 = Math.floor((w - cw) / 2), y0 = Math.floor((h - ch) / 2);
+  const out = Buffer.alloc(cw * ch * 4);
+  for (let y = 0; y < ch; y++) data.copy(out, y * cw * 4, ((y + y0) * w + x0) * 4, ((y + y0) * w + x0 + cw) * 4);
+  return { width: cw, height: ch, data: out };
+}
+
 /**
  * Makes the plain light background transparent: everything near-white that is connected to the
  * image edges becomes clear, with a soft one-pixel edge and the white fringe removed from it.

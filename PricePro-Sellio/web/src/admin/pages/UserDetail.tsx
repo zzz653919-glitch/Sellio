@@ -3,11 +3,12 @@ import { ArrowLeft, Ban, CheckCircle2, Flag, Trash2, Undo2 } from "lucide-react"
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ErrorAlert, UsageMeter } from "../../components/shared";
-import { Alert, Badge, Button, Field, Input, Modal, PageLoader, Select, useToast } from "../../components/ui";
+import { Alert, Badge, Button, Field, Input, Modal, PageLoader, useToast } from "../../components/ui";
 import { del, get, post } from "../../lib/api";
-import { fmtDateTime, timeAgo } from "../../lib/format";
+import { fmtDate, fmtDateTime, timeAgo } from "../../lib/format";
 import { useI18n } from "../../lib/i18n";
 import { money } from "./Dashboard";
+import { AssignPlanModal } from "../PlanModal";
 import { ConfirmWithPassword, ROLE_LABEL, Section, Stat, Table, useCan, type Role } from "../ui";
 import { planTone, type Usage } from "../../lib/types";
 
@@ -35,11 +36,9 @@ export default function UserDetail() {
   const q = useQuery({ queryKey: ["admin-user", id], queryFn: () => get<Detail>(`/admin/users/${id}`) });
   const refresh = () => { void qc.invalidateQueries({ queryKey: ["admin-user", id] }); void qc.invalidateQueries({ queryKey: ["admin-users"] }); };
   const [modal, setModal] = useState<null | "plan" | "suspend" | "delete" | "flag">(null);
-  const [plan, setPlan] = useState("pro");
   const [reason, setReason] = useState("");
   const act = useMutation({
     mutationFn: async ({ kind, password }: { kind: string; password?: string }) => {
-      if (kind === "plan") return post<{ warning: string | null }>(`/admin/users/${id}/plan`, { plan, password });
       if (kind === "suspend") return post(`/admin/users/${id}/suspend`, { reason });
       if (kind === "reactivate") return post(`/admin/users/${id}/reactivate`, {});
       if (kind === "flag") return post(`/admin/users/${id}/flag`, { reason });
@@ -67,14 +66,14 @@ export default function UserDetail() {
           <h1 className="text-[26px] font-extrabold tracking-[-0.03em]">{u.name}</h1>
           <p className="text-sm muted">{u.email} · ID {u.id}</p>
           <div className="mt-2 flex flex-wrap gap-1.5">
-            <Badge tone={planTone(u.plan)}>{u.plan}{u.planSource === "admin" && ` · ${t("assigned by admin")}`}</Badge>
+            <Badge tone={planTone(u.plan)}>{u.plan}{u.planSource === "admin" && ` · ${t("assigned by admin")}`}{u.plan !== "free" && d.subscription?.periodEnd && d.subscription.status === "active" ? ` · ${t("until {date}", { date: fmtDate(d.subscription.periodEnd) })}` : ""}</Badge>
             <Badge tone={u.status === "active" ? "green" : "red"}>{t(u.status === "active" ? "Active" : "Suspended")}</Badge>
             <Badge tone={u.verified ? "green" : "amber"}>{t(u.verified ? "Email verified" : "Email not verified")}</Badge>
             {u.role && <Badge tone="brand">{t(ROLE_LABEL[u.role])}</Badge>}
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          {can("users.manage") && <Button size="sm" variant="secondary" onClick={() => { setPlan(u.plan === "free" ? "pro" : "free"); setModal("plan"); }}>{t("Change plan")}</Button>}
+          {can("users.manage") && <Button size="sm" variant="secondary" onClick={() => setModal("plan")} data-testid="give-plan">{t("Give a plan")}</Button>}
           {can("users.manage") && (u.status === "active"
             ? <Button size="sm" variant="secondary" icon={<Ban className="h-4 w-4" />} onClick={() => setModal("suspend")}>{t("Suspend")}</Button>
             : <Button size="sm" variant="secondary" icon={<Undo2 className="h-4 w-4" />} loading={act.isPending} onClick={() => act.mutate({ kind: "reactivate" })}>{t("Reactivate")}</Button>)}
@@ -149,10 +148,8 @@ export default function UserDetail() {
         )}
       </div>
 
-      <ConfirmWithPassword open={modal === "plan"} title={t("Change plan")} text={t("No payment is created. The change is marked as assigned by an administrator and written to the audit log.")} confirmLabel={t("Save")} error={act.error} loading={act.isPending}
-        onConfirm={(password) => act.mutate({ kind: "plan", password })} onClose={() => { setModal(null); act.reset(); }}>
-        <Field label={t("New plan")}><Select value={plan} onChange={(e) => setPlan(e.target.value)} options={[{ value: "free", label: "Free" }, { value: "pro", label: "Pro" }, { value: "max", label: "Max" }]} /></Field>
-      </ConfirmWithPassword>
+      <AssignPlanModal open={modal === "plan"} user={{ ...u, periodEnd: d.subscription?.provider === "admin" || d.subscription?.provider === "manual" ? d.subscription.periodEnd : null }}
+        onClose={() => setModal(null)} onDone={() => { setModal(null); refresh(); }} />
       <ConfirmWithPassword open={modal === "delete"} title={t("Delete account?")} text={t("All of this user's data is deleted permanently. This cannot be undone.")} confirmLabel={t("Delete")} danger typeToConfirm={u.email} error={act.error} loading={act.isPending}
         onConfirm={(password) => act.mutate({ kind: "delete", password })} onClose={() => { setModal(null); act.reset(); }} />
       <Modal open={modal === "suspend" || modal === "flag"} onClose={() => { setModal(null); act.reset(); }} title={modal === "flag" ? t("Report suspicious activity") : t("Suspend account")}>

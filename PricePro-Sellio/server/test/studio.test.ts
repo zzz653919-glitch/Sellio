@@ -144,7 +144,7 @@ test("only the photo is needed: the AI decides; a finished ad can be changed wit
   const g = (await client.get(`/api/studio/generations/${r.data.generation.id}`)).data.generation;
   assert.equal(g.status, "succeeded");
   assert.equal(g.productName, "shoe", "name taken from the file");
-  assert.match(prompts[0], /art director/i);
+  assert.match(prompts[0], /Creative direction for this image/i);
   // change it with AI
   assert.equal((await client.post(`/api/studio/generations/${g.id}/edit`, { instructions: "x" })).status, 400);
   const e = await client.post(`/api/studio/generations/${g.id}/edit`, { instructions: "make the background light blue" });

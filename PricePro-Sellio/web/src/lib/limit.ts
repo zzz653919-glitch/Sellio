@@ -30,6 +30,7 @@ const WHAT: Record<string, string> = {
   requests: "You have used all AI images of your plan.",
   images_per_day: "You have used all of today's AI images of your plan.",
   forecasts: "You have used all demand forecasts of your plan.",
+  ai: "You have used all AI text requests of your plan.",
 };
 
 /** What ran out and when it renews, from LIMIT_REACHED error details; null when there is no renewal time. */

@@ -11,6 +11,7 @@ import { smtpSummary } from "../../services/email.js";
 import { llmProvider } from "../../services/llm.js";
 import { isValidTimezone } from "../../services/quota.js";
 import { saveSetting, settings } from "../../services/settings.js";
+import { DEFAULT_SPECS, PLATFORM_KEYS } from "../../services/marketplaceSpecs.js";
 import { newTotpSecret, otpauthUrl, verifyTotp } from "../../services/totp.js";
 import { mfaState, PERMISSIONS, requireAdmin, requirePermission, ROLE_PERMISSIONS } from "./permissions.js";
 import { confirmPassword } from "./util.js";
@@ -134,7 +135,7 @@ systemRouter.get("/staff", requireAdmin(), requirePermission("support.manage"), 
 // ---------- Settings and system status ----------
 
 systemRouter.get("/settings", requireAdmin(), requirePermission("settings.manage"), (_req, res) => {
-  res.json({ settings: settings() });
+  res.json({ settings: settings(), marketplaceDefaults: DEFAULT_SPECS });
 });
 
 const settingsSchema = z.object({
@@ -157,6 +158,13 @@ const settingsSchema = z.object({
     openaiTextModel: z.string().trim().max(60).regex(/^[\w.:-]*$/).nullable(),
     geminiModel: z.string().trim().max(60).regex(/^[\w.:-]*$/).nullable(),
   }).optional(),
+  marketplaceSpecs: z.partialRecord(z.enum(PLATFORM_KEYS as [string, ...string[]]), z.object({
+    ratio: z.enum(["1:1", "3:4", "4:5", "2:3"]),
+    background: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Background: a hex colour like #FFFFFF"),
+    fill: z.number().int().min(50).max(95),
+    shadow: z.enum(["none", "soft"]),
+    modelPhotos: z.boolean(),
+  }).partial()).optional(),
   password: z.string().min(1),
 });
 
@@ -178,8 +186,9 @@ systemRouter.put("/settings", requireAdmin(), requirePermission("settings.manage
     const clean = { imageModel: b.ai.imageModel || null, textProvider: b.ai.textProvider, openaiTextModel: b.ai.openaiTextModel || null, geminiModel: b.ai.geminiModel || null };
     await saveSetting("ai", clean, admin); changed.push("AI configuration");
   }
+  if (b.marketplaceSpecs) { await saveSetting("marketplaceSpecs", b.marketplaceSpecs as Record<string, object>, admin); changed.push(`marketplace image rules (${Object.keys(b.marketplaceSpecs).join(", ") || "defaults"})`); }
   await logAudit(req, "settings.updated", { type: "settings" }, `Settings changed: ${changed.join(", ") || "nothing"}`, { ...b, password: undefined });
-  res.json({ settings: settings() });
+  res.json({ settings: settings(), marketplaceDefaults: DEFAULT_SPECS });
 });
 
 /** System status: database, storage, email, integrations (names of missing keys, never values). */

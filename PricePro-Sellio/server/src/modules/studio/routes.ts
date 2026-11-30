@@ -9,6 +9,7 @@ import { pagination, param, parseBody, parseQuery } from "../../lib/validate.js"
 import { currentUser, requireAuth, requireVerified } from "../../middleware/auth.js";
 import { serviceLimiter } from "../../middleware/rateLimit.js";
 import { BACKGROUNDS, CATEGORIES, LIGHTING, QUALITIES, SIZES, STYLES } from "./options.js";
+import { pickDirection, recentStyles } from "../../services/styleEngine.js";
 import * as studio from "./service.js";
 
 export const studioRouter = Router();
@@ -64,7 +65,12 @@ const generationSchema = z.object({
 studioRouter.post("/generations", requireVerified, serviceLimiter, async (req, res) => {
   const user = currentUser(req);
   const input = parseBody(req, generationSchema);
-  res.status(202).json({ generation: await studio.createGeneration(user.id, input) });
+  // Style left to the AI: every image gets a fresh direction that suits the category and differs from the
+  // user's recent images (Dynamic Creative Style Engine).
+  const settings = input.style === "auto"
+    ? { ...input.settings, creativeStyle: pickDirection(`${input.category} ${input.productName}`, await recentStyles(user.id)) }
+    : input.settings;
+  res.status(202).json({ generation: await studio.createGeneration(user.id, { ...input, settings }) });
 });
 
 studioRouter.get("/generations", async (req, res) => {

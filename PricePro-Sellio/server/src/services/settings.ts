@@ -23,6 +23,8 @@ export type Settings = {
   plans: { free?: PlanOverride; pro?: PlanOverride; max?: PlanOverride };
   manualPayment: ManualPayment;
   ai: { imageModel: string | null; textProvider: "gemini" | "openai" | null; openaiTextModel: string | null; geminiModel: string | null };
+  /** Changes to the marketplace image requirements (Marketplace mode), per platform. */
+  marketplaceSpecs: Record<string, Partial<{ ratio: "1:1" | "3:4" | "4:5" | "2:3"; background: string; fill: number; shadow: "none" | "soft"; modelPhotos: boolean }>>;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -34,6 +36,7 @@ export const DEFAULT_SETTINGS: Settings = {
   plans: {},
   manualPayment: { enabled: true, cardNumber: "4466136951534453", cardholder: "Ihtiyor Zoirov", bank: "TBC Bank", cardType: "Visa", uzsPerUsd: 12600 },
   ai: { imageModel: null, textProvider: null, openaiTextModel: null, geminiModel: null },
+  marketplaceSpecs: {},
 };
 
 let cache: { at: number; value: Settings } | null = null;

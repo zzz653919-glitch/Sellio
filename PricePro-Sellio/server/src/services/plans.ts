@@ -109,7 +109,7 @@ export async function assertWithinLimit(userId: string, metric: "ai") {
     throw tooMany(
       `You have reached your ${plans[plan].name} plan limit of AI text requests for this month (${s.used}/${s.limit}).` +
         (plan === "free" ? " Upgrade to Pro or Max for higher limits." : plan === "pro" ? " Upgrade to Max for higher limits." : ""),
-      { metric, used: s.used, limit: s.limit, plan },
+      { metric, used: s.used, limit: s.limit, plan, period: "month", resetsAt: s.resetsAt },
     );
   }
 }

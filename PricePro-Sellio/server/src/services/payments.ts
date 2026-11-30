@@ -229,25 +229,26 @@ export async function rejectPayment(adminId: string, id: string, reason: string 
   return { ...shapePayment((await get<PaymentRow>("SELECT * FROM payment_requests WHERE id = ?", id))!), userId: r.user_id };
 }
 
-/** A paid plan bought by card ends at its period end; the user returns to Free. */
+/** A paid plan (or one an administrator gave for a set time) ends at its period end; the user returns to Free. */
 export async function expireManualPlan(userId: string) {
   const now = nowIso();
-  const sub = await get<{ plan: string; current_period_end: string | null }>(
-    "SELECT plan, current_period_end FROM subscriptions WHERE user_id = ? AND provider = 'manual' AND status = 'active'", userId);
+  const sub = await get<{ plan: string; provider: string; current_period_end: string | null }>(
+    "SELECT plan, provider, current_period_end FROM subscriptions WHERE user_id = ? AND provider IN ('manual','admin') AND status = 'active'", userId);
   if (!sub?.current_period_end || sub.current_period_end > now) return false;
-  const { changes } = await run("UPDATE subscriptions SET status = 'expired', plan = 'free', updated_at = ? WHERE user_id = ? AND provider = 'manual' AND status = 'active' AND current_period_end <= ?", now, userId, now);
+  const { changes } = await run("UPDATE subscriptions SET status = 'expired', plan = 'free', updated_at = ? WHERE user_id = ? AND provider IN ('manual','admin') AND status = 'active' AND current_period_end <= ?", now, userId, now);
   if (!changes) return false;
   await transaction([
     ["UPDATE users SET plan = 'free', plan_source = NULL, updated_at = ? WHERE id = ?", now, userId],
     ["INSERT INTO subscription_events (id,user_id,type,plan,created_at) VALUES (?,?,?,?,?)", newId(), userId, "expired", "free", now],
   ]);
-  await notify(userId, "account", "Your paid plan has ended", "The paid period is over. You are on the Free plan now. You can pay again on the Payment page.", "/payment");
+  if (sub.provider === "admin") await notify(userId, "account", "Your plan has ended", "The plan given by an administrator has ended. You are on the Free plan now. You can pay for a plan on the Payment page.", "/payment");
+  else await notify(userId, "account", "Your paid plan has ended", "The paid period is over. You are on the Free plan now. You can pay again on the Payment page.", "/payment");
   return true;
 }
 
 /** Daily cron: end every expired card-paid plan. */
 export async function expireManualPlans() {
-  const rows = await all<{ user_id: string }>("SELECT user_id FROM subscriptions WHERE provider = 'manual' AND status = 'active' AND current_period_end <= ?", nowIso());
+  const rows = await all<{ user_id: string }>("SELECT user_id FROM subscriptions WHERE provider IN ('manual','admin') AND status = 'active' AND current_period_end <= ?", nowIso());
   for (const r of rows) await expireManualPlan(r.user_id);
   return rows.length;
 }
