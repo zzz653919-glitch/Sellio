@@ -50,9 +50,9 @@ export async function recentStyles(userId: string, limit = 12): Promise<UsedStyl
 }
 
 /** Families to use now: suited to the product first, recently used ones left out (as long as others remain). */
-export function allowedFamilies(productText: string, recent: UsedStyle[], avoidLast = 4): StyleFamily[] {
-  const used = new Set(recent.slice(0, avoidLast).map((r) => r.family));
-  const ranked = [...FAMILY_KEYS].sort((a, b) => fit(b, productText) - fit(a, productText));
+export function allowedFamilies(productText: string, recent: UsedStyle[], avoidLast = 4, only?: readonly StyleFamily[]): StyleFamily[] {
+  const used = new Set(recent.slice(0, only ? Math.min(avoidLast, only.length - 2) : avoidLast).map((r) => r.family));
+  const ranked = [...(only ?? FAMILY_KEYS)].sort((a, b) => fit(b, productText) - fit(a, productText));
   const fresh = ranked.filter((f) => !used.has(f));
   return fresh.length >= 2 ? fresh : ranked;
 }
@@ -93,11 +93,14 @@ export function directionPrompt(d: Direction) {
 }
 
 /** Text for the AI creative director: the families it may use and the recent looks it must not repeat. */
-export function styleBrief(productText: string, recent: UsedStyle[], count: number) {
-  const allowed = allowedFamilies(productText, recent);
+export function styleBrief(productText: string, recent: UsedStyle[], count: number, only?: readonly StyleFamily[]) {
+  const allowed = allowedFamilies(productText, recent, 4, only);
   const lines = recent.slice(0, 8).map((r) => [r.family && STYLE_FAMILIES[r.family as StyleFamily]?.name, r.environment, r.camera, r.composition, r.palette, r.pose].filter(Boolean).join("; ")).filter(Boolean);
   return [
-    `Style families you may use now (best suited to this kind of product first; recently used ones are left out): ${allowed.map((f) => `${f} = ${STYLE_FAMILIES[f].name}`).join(", ")}. Pick the family that truly suits the product${count > 1 ? `; each of the ${count} concepts must use a different family` : ""}.`,
+    `Style families you may use now (best suited to this kind of product first; recently used ones are left out): ${allowed.map((f) => `${f} = ${STYLE_FAMILIES[f].name}`).join(", ")}. Pick the family that truly suits the product${count > 1 ? `; each of the ${count} concepts must use a different family${allowed.length < count ? " where possible" : ""}` : ""}.`,
     lines.length ? `The seller's recent images looked like this — do not repeat these styles, settings, camera angles, compositions, palettes or poses:\n- ${lines.join("\n- ")}` : "",
   ].filter(Boolean).join("\n");
 }
+
+/** Style families of Premium mode (luxury, high-end looks only). */
+export const PREMIUM_FAMILIES: readonly StyleFamily[] = ["luxury", "cinematic", "minimal", "fashion", "editorial"];

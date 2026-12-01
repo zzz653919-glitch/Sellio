@@ -20,13 +20,14 @@ import type { Usage } from "../lib/types";
 import { CreateCard } from "../cards/CreateCard";
 import { SlideViewer } from "../cards/SlideViewer";
 import { useCards } from "../cards/common";
+import { ModeCards, ModeOptions, type MarketSpec, type StudioMode } from "./ModeCards";
 
 type Concept = {
   id: string; createdAt: string; forInstructions: string; edited?: boolean;
   title: string; summary: string; why: string; environment: string; atmosphere: string; accessories: string[];
   model: { use: boolean; age: "adult" | "child" | "none"; description: string; pose: string; styling: string };
   lighting: string; camera: string; composition: string; style: string; effects: string; scenePrompt: string;
-  styleFamily?: string; palette?: string;
+  styleFamily?: string; palette?: string; mode?: StudioMode; platform?: string;
   local: Partial<Record<"title" | "summary" | "why" | "environment" | "accessories" | "model" | "photography", string>>;
 };
 type Product = {
@@ -42,14 +43,17 @@ const SLOT: Record<string, string> = {
   top: "Top", bottom: "Trousers / skirt", dress: "Dress", outerwear: "Outerwear", full_outfit: "Full outfit", footwear: "Shoes", socks: "Socks",
   wrist: "Wrist", eyewear: "Glasses", headwear: "Headwear", bag: "Bag", neck: "Neck", ears: "Ears", fingers: "Ring", belt: "Belt", scarf: "Scarf", other: "Other",
 };
-type Config = { mode: "auto" | "custom"; instructions: string; quality: "low" | "medium" | "high"; ratio: "1:1" | "2:3" | "3:2"; concept: Concept | null; modelPref?: ModelPref };
+type Config = {
+  mode: "auto" | "custom"; instructions: string; quality: "low" | "medium" | "high"; ratio: "1:1" | "2:3" | "3:2"; concept: Concept | null; modelPref?: ModelPref;
+  studioMode?: StudioMode; platform?: string; tryon?: "auto" | "off";
+};
 type Item = { id: string; generationId: string; concept: Concept | null; instructions: string; status: string; resultUrl: string | null; resultUploadId: string | null; error: string | null; createdAt: string };
 type Project = {
   id: string; kind: Kind; notWearable: boolean; name: string; uploadId: string; originalUrl: string; product: Product | null; concepts?: Concept[]; config: Config; analysisError: string | null;
   photos: { uploadId: string; url: string }[]; cardGroups: string[]; imageCount: number; createdAt: string; updatedAt: string; items?: Item[];
   similar?: { id: string; name: string; originalUrl: string; conceptTitle: string } | null;
 };
-type Options = { imageAi: boolean; visionAi: boolean; counts: number[]; suggestions: string[]; styles?: Record<string, string> };
+type Options = { imageAi: boolean; visionAi: boolean; counts: number[]; suggestions: string[]; styles?: Record<string, string>; platforms?: Record<string, MarketSpec> };
 
 const AUDIENCE: Record<string, string> = { women: "Women", men: "Men", unisex: "Unisex", kids: "Kids", baby: "Baby", pets: "Pets", general: "Everyone" };
 const SEASON: Record<string, string> = { winter: "Winter", spring: "Spring", summer: "Summer", autumn: "Autumn", all: "All-season", uncertain: "Not clear" };
@@ -79,7 +83,9 @@ function Chips<T extends string>({ value, onChange, options, testId }: { value: 
   );
 }
 
-function NewProject({ onCreated, kind }: { onCreated: (id: string, limit?: { message: string; resetsAt: string | null }) => void; kind: Kind }) {
+type ModeChoice = { studioMode: StudioMode; platform: string; tryon: "auto" | "off" };
+
+function NewProject({ onCreated, kind, choice }: { onCreated: (id: string, limit?: { message: string; resetsAt: string | null }) => void; kind: Kind; choice: ModeChoice }) {
   const { t } = useI18n();
   const tryon = kind === "tryon";
   const [modelPref, setModelPref] = useState<ModelPref>("auto");
@@ -98,7 +104,7 @@ function NewProject({ onCreated, kind }: { onCreated: (id: string, limit?: { mes
       const id = await send(file);
       setStage("analyse");
       const r = await post<{ project: Project; limitMessage: string | null; limitResetsAt: string | null }>("/scenes/projects",
-        tryon ? { uploadId: id, kind, modelPref, generate: Number(count) } : { uploadId: id });
+        tryon ? { uploadId: id, kind, modelPref, generate: Number(count), ...choice } : { uploadId: id, ...choice });
       onCreated(r.project.id, r.limitMessage ? { message: r.limitMessage, resetsAt: r.limitResetsAt } : undefined);
     } catch (e) { setError(e); } finally { setStage("idle"); if (ref.current) ref.current.value = ""; }
   };
@@ -326,6 +332,11 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
   }, [dirty, ctl, p]);
 
   const [count, setCount] = useState(1);
+  const [choice, setChoiceState] = useState<ModeChoice>(() => {
+    try { const v = JSON.parse(localStorage.getItem("pp_studio_mode") ?? "null"); if (v?.studioMode) return v; } catch { /* storage unavailable */ }
+    return { studioMode: "creative", platform: "uzum", tryon: "auto" };
+  });
+  const setChoice = (c: ModeChoice) => { setChoiceState(c); try { localStorage.setItem("pp_studio_mode", JSON.stringify(c)); } catch { /* ignore */ } };
   const [variety, setVariety] = useState<"concepts" | "shots">("concepts");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [viewing, setViewing] = useState<number | null>(null);
@@ -349,10 +360,13 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
   const setProject = (np: Project) => { qc.setQueryData(["scene-project", np.id], np); refresh(); };
   const wanted = ctl?.mode === "custom" ? ctl.instructions.trim() : "";
   // a new concept is designed first when the current one was made for other directions
-  const redesign = Boolean(p?.config.concept && !p.config.concept.edited && p.config.concept.forInstructions !== wanted);
+  const studioMode: StudioMode = p?.config.studioMode ?? "creative";
+  const market = studioMode === "marketplace";
+  // a concept made for other directions or another mode is redesigned before generating (marketplace: no AI text request)
+  const redesign = !market && Boolean(p?.config.concept && !p.config.concept.edited && (p.config.concept.forInstructions !== wanted || (p.config.concept.mode ?? "creative") !== studioMode));
   // the concept on screen is used first if no photo was made with it yet; every other photo gets a fresh concept
   const currentUsed = Boolean(p?.config.concept && (p.items ?? []).some((i) => i.concept?.id === p.config.concept!.id));
-  const textRequest = variety === "concepts" ? (redesign || currentUsed || count > 1) : redesign;
+  const textRequest = market ? false : variety === "concepts" ? (redesign || currentUsed || count > 1) : redesign;
 
   const generate = useMutation({
     mutationFn: () => post<{ items: Item[]; concepts: Concept[]; limitMessage: string | null; limitResetsAt: string | null }>(`/scenes/projects/${projectId}/generate`, { count, variety, ...(ctl ?? {}) }),
@@ -410,6 +424,11 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
     onSuccess: (np) => { qc.invalidateQueries({ queryKey: ["scene-projects"] }); nav(`/studio?tab=scene&project=${np.id}`); },
     onError: (e) => toast("error", errorMessage(e)),
   });
+  const setMode = useMutation({
+    mutationFn: (body: Partial<ModeChoice>) => patch<{ project: Project }>(`/scenes/projects/${projectId}`, body).then((r) => r.project),
+    onSuccess: (np) => { setProject(np); setChoice({ studioMode: np.config.studioMode ?? "creative", platform: np.config.platform ?? "uzum", tryon: np.config.tryon ?? "auto" }); },
+    onError: (e) => toast("error", errorMessage(e)),
+  });
   const removeProject = useMutation({
     mutationFn: () => del(`/scenes/projects/${projectId}`),
     onSuccess: () => { setDelProject(false); qc.invalidateQueries({ queryKey: ["scene-projects"] }); qc.invalidateQueries({ queryKey: ["projects"] }); go({}); },
@@ -433,7 +452,13 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
     return (
       <div className="space-y-5" data-testid="scenes">
         <Intro kind={kind} />
-        <NewProject kind={kind} onCreated={(id, limit) => {
+        <Card className="space-y-3 p-5" data-testid="mode-picker">
+          <h3 className="font-semibold">{t("Image mode")}</h3>
+          <ModeCards value={choice.studioMode} onChange={(m) => setChoice({ ...choice, studioMode: m })} />
+          <ModeOptions mode={choice.studioMode} platform={choice.platform} onPlatform={(v) => setChoice({ ...choice, platform: v })} tryon={choice.tryon} onTryon={(v) => setChoice({ ...choice, tryon: v })}
+            platforms={o?.platforms ?? {}} showTryon={!tryon} />
+        </Card>
+        <NewProject kind={kind} choice={choice} onCreated={(id, limit) => {
           qc.invalidateQueries({ queryKey: ["scene-projects"] }); qc.invalidateQueries({ queryKey: ["subscription"] }); go({ project: id });
           if (limit) toast("error", `${t("The photos could not start: the plan limit is used up.")}${limit.resetsAt ? ` ${renewsText(limit.resetsAt, sub.data?.usage.timezone)}` : ""}`);
         }} />
@@ -518,6 +543,12 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
           <span className="inline-flex items-center gap-2"><img src={p.similar.originalUrl} alt="" className="h-8 w-8 rounded object-contain" />{p.similar.name} — <b>{p.similar.conceptTitle}</b></span>
         </Alert>
       )}
+      <Card className="space-y-3 p-4" data-testid="mode-project">
+        <h3 className="font-semibold">{t("Image mode")} <span className="text-xs font-normal muted">— {t("you can switch before generating")}</span></h3>
+        <ModeCards compact value={studioMode} busy={setMode.isPending} onChange={(m) => setMode.mutate({ studioMode: m })} />
+        <ModeOptions mode={studioMode} platform={p.config.platform ?? "uzum"} onPlatform={(v) => setMode.mutate({ platform: v })} tryon={p.config.tryon ?? "auto"} onTryon={(v) => setMode.mutate({ tryon: v })}
+          platforms={o?.platforms ?? {}} showTryon={!tryon} />
+      </Card>
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[420px_minmax(0,1fr)]">
         <div className="space-y-5">
           <ProductCard p={p} onScene={() => toScene.mutate()} sceneBusy={toScene.isPending} busy={analyse.isPending} onAnalyse={() => analyse.mutate(undefined)} onPhoto={(f) => analyse.mutate(f)} onMain={(id) => id !== p.uploadId && mainPhoto.mutate(id)} />
@@ -531,6 +562,12 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
               <div><p className="mb-1.5 text-sm font-semibold">{t("Model")}</p>
                 <Chips value={ctl.modelPref ?? "auto"} onChange={(v) => { setCtl({ modelPref: v }); void patch<{ project: Project }>(`/scenes/projects/${p.id}`, { modelPref: v }).then((r) => setProject(r.project)).catch(() => {}); }} options={MODEL_PREF} testId="tryon-model-edit" /></div>
             )}
+            {market && (
+              <Alert tone="info" title={t("Marketplace mode")}>
+                {t("The photos follow the {platform} image rules. Several photos show different angles: front, three-quarter, side and a detail.", { platform: t(o?.platforms?.[p.config.platform ?? "uzum"]?.label ?? "") })}
+              </Alert>
+            )}
+            {!market && <>
             <Tabs value={ctl.mode} onChange={(v) => setCtl({ mode: v })} tabs={[{ value: "auto", label: t("Auto creative") }, { value: "custom", label: t("Custom directions") }]} />
             {ctl.mode === "auto" ? (
               <p className="text-sm muted" data-testid="scene-auto-text">{t("The AI decides the whole scene. Just press Generate.")}</p>
@@ -546,6 +583,7 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
                 <Button size="sm" variant="secondary" icon={<Lightbulb className="h-4 w-4" />} loading={newConcept.isPending} disabled={!ctl.instructions.trim()} onClick={() => newConcept.mutate()} data-testid="scene-redesign">{t("Show the concept for my directions")}</Button>
               </div>
             )}
+            </>}
             <div>
               <p className="mb-1.5 text-sm font-semibold">{t("Number of photos")}</p>
               <div className="flex gap-1.5" data-testid="scene-count">
@@ -554,7 +592,7 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
                     className={cx("flex-1 rounded-lg border py-1.5 text-sm font-bold transition", count === n ? "border-brand-500 bg-brand-600 text-white" : "border-slate-200 hover:border-brand-300 dark:border-slate-700")}>{n}</button>
                 ))}
               </div>
-              {(
+              {!market && (
                 <div className="mt-2 grid grid-cols-2 gap-1.5" role="radiogroup" data-testid="scene-variety">
                   {([["concepts", "New look every time", "Each photo is a new campaign: style, setting, light, colours and pose"], ["shots", "Keep this concept", "More shots of the concept above"]] as const).map(([v, label, hint]) => (
                     <button key={v} type="button" role="radio" aria-checked={variety === v} onClick={() => setVariety(v)} data-variety={v}
@@ -567,7 +605,9 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <Field label={t("Quality")}><Select value={ctl.quality} onChange={(e) => setCtl({ quality: e.target.value as Config["quality"] })} options={Object.entries(QUALITY_LABEL).map(([value, label]) => ({ value, label: t(label) }))} /></Field>
-              <Field label={t("Aspect ratio")}><Select value={ctl.ratio} onChange={(e) => setCtl({ ratio: e.target.value as Config["ratio"] })} options={Object.entries(RATIO_LABEL).map(([value, label]) => ({ value, label: t(label) }))} /></Field>
+              {market
+                ? <Field label={t("Aspect ratio")}><p className="input flex items-center text-sm muted" data-testid="market-ratio">{o?.platforms?.[p.config.platform ?? "uzum"]?.ratio} · {t("set by the marketplace")}</p></Field>
+                : <Field label={t("Aspect ratio")}><Select value={ctl.ratio} onChange={(e) => setCtl({ ratio: e.target.value as Config["ratio"] })} options={Object.entries(RATIO_LABEL).map(([value, label]) => ({ value, label: t(label) }))} /></Field>}
             </div>
             <div className="rounded-xl bg-slate-50 p-2.5 text-xs dark:bg-slate-800/60" data-testid="scene-cost">
               {t("{n} photos = {n} AI images from your plan.", { n: count })}{textRequest && ` ${t("+1 AI text request for the new concept(s).")}`} {left !== null && <b>{t("Left now: {n}", { n: blocked ? 0 : left })}</b>}

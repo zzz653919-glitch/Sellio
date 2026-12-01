@@ -4,6 +4,7 @@ import { all, get, run } from "../../db/index.js";
 import { features } from "../../config.js";
 import { badRequest, notFound } from "../../lib/errors.js";
 import { inspectImage } from "../../lib/image.js";
+import { cropToRatio, decodePng, encodePng } from "../../lib/png.js";
 import { newId, nowIso, safeJson } from "../../lib/util.js";
 import { logActivity } from "../../services/activity.js";
 import { completeJson } from "../../services/llm.js";
@@ -45,6 +46,8 @@ export type GenerationInput = {
     quotaRef?: string;
     /** Set by the server only: the creative direction of this image (Dynamic Creative Style Engine). */
     creativeStyle?: UsedStyle;
+    /** Set by the server only: crop the result to this width:height (marketplace image formats such as 3:4). */
+    cropRatio?: string;
   };
 };
 
@@ -116,6 +119,13 @@ function pump() {
   }
 }
 
+/** Crops a PNG to "w:h"; anything that cannot be decoded is kept as it is. */
+function cropOutput(image: Buffer, ratio: string) {
+  const [rw, rh] = ratio.split(":").map(Number);
+  const img = rw > 0 && rh > 0 ? decodePng(image) : null;
+  return img ? encodePng(cropToRatio(img, rw, rh)) : image;
+}
+
 /**
  * Give the request back after a failure, unless another generation that shares it (same quotaRef) is still
  * running or has succeeded: then that one keeps it.
@@ -146,9 +156,11 @@ async function processGeneration(id: string) {
       quality: settings.quality,
       transparent: g.background === "transparent",
     });
+    // Marketplace formats the model cannot make directly (3:4, 4:5) are cut from a taller image.
+    const final = settings.cropRatio ? cropOutput(output, settings.cropRatio) : output;
     // Never trust the provider blindly: the result must be a real image.
-    const info = inspectImage(output);
-    const saved = await saveImage(g.user_id, "generated", output, info, `${g.product_name}-ad`);
+    const info = inspectImage(final);
+    const saved = await saveImage(g.user_id, "generated", final, info, `${g.product_name}-ad`);
     const now = nowIso();
     await run(
       "UPDATE generations SET status = 'succeeded', result_upload_id = ?, error = NULL, updated_at = ?, completed_at = ? WHERE id = ?",
