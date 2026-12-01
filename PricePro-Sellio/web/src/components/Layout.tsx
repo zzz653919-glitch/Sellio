@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  ArrowLeft, BarChart3, Bell, ChevronDown, ChevronRight, Megaphone, Radar, CreditCard, FolderKanban, Heart, LayoutDashboard, LifeBuoy, LineChart, LogOut, Menu, Moon, Settings,
+  ArrowLeft, BarChart3, Bell, ChevronDown, ChevronRight, Radar, CreditCard, FolderKanban, Heart, LayoutDashboard, LifeBuoy, LineChart, LogOut, Menu, Moon, Settings,
   ShieldCheck, Sparkles, Sun, User as UserIcon, Wallet, X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -16,15 +16,16 @@ import { LimitRenew, VerifyEmailBanner } from "./shared";
 import { imageResetsAt, setUserZone } from "../lib/limit";
 import { Badge, cx } from "./ui";
 import { PLAN_NAME, planTone, type Usage } from "../lib/types";
+import { isHiddenPath } from "../lib/hidden";
+import { HIDDEN } from "../lib/hidden";
 
 type NavItem = { to: string; label: string; icon: typeof LayoutDashboard; end?: boolean };
-export const NAV_SECTIONS: { label: string; items: NavItem[] }[] = [
+const ALL_SECTIONS: { label: string; items: NavItem[] }[] = [
   {
     label: "Workspace",
     items: [
       { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
       { to: "/studio", label: "AI Product Studio", icon: Sparkles },
-      { to: "/ads", label: "Ad Studio", icon: Megaphone },
       { to: "/intelligence", label: "Market Intelligence", icon: Radar },
       { to: "/forecast", label: "Demand Forecast", icon: LineChart },
     ],
@@ -48,6 +49,8 @@ export const NAV_SECTIONS: { label: string; items: NavItem[] }[] = [
     ],
   },
 ];
+/** The menu without the sections hidden for now (see lib/hidden.ts). */
+export const NAV_SECTIONS = ALL_SECTIONS.map((sec) => ({ ...sec, items: sec.items.filter((i) => !isHiddenPath(i.to)) })).filter((sec) => sec.items.length);
 export const NAV = NAV_SECTIONS.flatMap((s) => s.items);
 const DOCK: NavItem[] = [NAV[0], NAV[1], NAV[3], NAV[5]];
 
@@ -80,7 +83,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const sub = useQuery({ queryKey: ["subscription"], queryFn: () => get<SubSummary>("/subscription"), enabled: Boolean(user), staleTime: 10_000, refetchInterval: 20_000, refetchOnWindowFocus: true });
   setUserZone(sub.data?.usage.timezone);
   const gen = sub.data?.usage.metrics.requests;
-  const fc = sub.data?.usage.metrics.forecasts;
+  const fc = HIDDEN.forecast ? null : sub.data?.usage.metrics.forecasts;
   return (
     <div className="flex h-full flex-col px-3 pb-3 pt-4">
       <Logo className="px-2 pb-3.5" />

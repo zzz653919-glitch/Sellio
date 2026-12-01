@@ -11,6 +11,7 @@ import { useQty } from "../lib/qty";
 import { PLAN_NAME, planTone, type FavoriteType, type ProjectType, type Usage } from "../lib/types";
 import { CodeForm, type CodeChallenge } from "./CodeForm";
 import { Alert, Badge, Button, Progress, cx, useToast } from "./ui";
+import { HIDDEN } from "../lib/hidden";
 
 const SERVICE_TEXT: Record<string, string> = {
   imageGeneration: "AI image generation is not connected on this server, so advertisements cannot be generated yet. An administrator must configure an AI image provider (OPENAI_API_KEY).",
@@ -171,7 +172,7 @@ export function UsageMeter({ usage, compact }: { usage: Usage; compact?: boolean
   const { t } = useI18n();
   const qty = useQty();
   const r = usage.metrics.requests;
-  const fc = usage.metrics.forecasts;
+  const fc = HIDDEN.forecast ? null : usage.metrics.forecasts;
   const ai = usage.metrics.ai;
   const reset = (iso: string) => fmtInZone(iso, usage.timezone);
   const block = (label: string, m: { used: number; limit: number; remaining: number }) => (
@@ -200,7 +201,7 @@ export function UsageMeter({ usage, compact }: { usage: Usage; compact?: boolean
         <p className="text-sm">{t("AI images today")}: <b>{r.imagesToday.used}/{r.imagesToday.limit}</b> <span className="text-xs muted">({t("{n} remaining", { n: qty(r.imagesToday.remaining) })})</span></p>
       )}
       {fc && block(t("Demand forecasts"), fc)}
-      <p className="text-xs muted">{t("AI ads and demand forecasts have separate limits. Failed operations are not counted.")}</p>
+      <p className="text-xs muted">{t(fc ? "AI ads and demand forecasts have separate limits. Failed operations are not counted." : "Failed operations are not counted.")}</p>
       {r.period === "hours" ? (
         <p className="text-xs muted">
           {t("Each request is available again {h} hours after it was used.", { h: r.windowHours ?? 1 })}

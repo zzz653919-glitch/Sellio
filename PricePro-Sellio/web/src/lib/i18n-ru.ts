@@ -3096,4 +3096,9 @@ export const RU: Record<string, string> = {
   "Main image": "Главное фото",
   "Edit the card": "Редактировать карточку",
   "This photo is not ready yet.": "Это фото ещё не готово.",
+  "All projects": "Все проекты",
+  "No projects yet": "Проектов пока нет",
+  "Your AI photo projects, cards and uploads. The latest work comes first.": "Ваши проекты ИИ-фото, карточки и загрузки. Последние — первыми.",
+  "Failed operations are not counted.": "Неудачные операции не учитываются.",
+  "You are on the {plan} plan. Turn product photos into professional selling images.": "Ваш тариф — {plan}. Превращайте фото товаров в профессиональные продающие изображения.",
 };

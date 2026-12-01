@@ -9,6 +9,7 @@ import { fmtBytes, fmtDate } from "../lib/format";
 import { useDebounced } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 import type { Project, ProjectType, Upload } from "../lib/types";
+import { HIDDEN } from "../lib/hidden";
 
 type Tab = "all" | ProjectType | "uploads";
 const TYPE_META: Record<ProjectType, { label: string; icon: typeof ImageIcon; route: (refId: string) => string }> = {
@@ -151,16 +152,15 @@ export default function Projects() {
 
   return (
     <div>
-      <PageHeader icon={<FolderKanban className="h-6 w-6" />} title={t("My Projects")} subtitle={t("Your saved advertisements, demand analyses and uploads.")} />
+      <PageHeader icon={<FolderKanban className="h-6 w-6" />} title={t("My Projects")} subtitle={t("Your AI photo projects, cards and uploads. The latest work comes first.")} />
       <div className="mb-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
         <Tabs<Tab> value={tab} onChange={(v) => setParams(v === "all" ? {} : { type: v })} tabs={[
           { value: "all", label: t("All"), count: total },
           { value: "advertisement", label: t("Advertisements"), count: counts.advertisement ?? 0 },
-          { value: "forecast", label: t("Forecasts"), count: counts.forecast ?? 0 },
+          ...(HIDDEN.forecast ? [] : [{ value: "forecast" as const, label: t("Forecasts"), count: counts.forecast ?? 0 }]),
           { value: "card_session", label: t("Product cards"), count: counts.card_session ?? 0 },
           { value: "scene_project", label: t("Smart scene photos"), count: counts.scene_project ?? 0 },
           { value: "tryon_project", label: t("Virtual try-on photos"), count: counts.tryon_project ?? 0 },
-          { value: "angle_session", label: t("Multi-angle photos"), count: counts.angle_session ?? 0 },
           { value: "uploads", label: t("Uploaded images") },
         ]} />
         {tab !== "uploads" && (
@@ -179,7 +179,7 @@ export default function Projects() {
           text={t("Use “Save to My Projects” on an advertisement or a demand analysis.")} />
       ) : (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {list.data!.items.map((p) => <ProjectCard key={p.id} p={p} onDelete={setToDelete} />)}
+          {list.data!.items.filter((p) => !(HIDDEN.forecast && p.type === "forecast") && p.type !== "angle_session").map((p) => <ProjectCard key={p.id} p={p} onDelete={setToDelete} />)}
         </div>
       )}
 

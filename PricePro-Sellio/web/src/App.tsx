@@ -1,5 +1,6 @@
 import { lazy, Suspense, type ReactNode } from "react";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { HIDDEN } from "./lib/hidden";
 import { AppLayout } from "./components/Layout";
 import { MaintenanceGate } from "./components/Maintenance";
 import { PageLoader } from "./components/ui";
@@ -11,7 +12,6 @@ const Dashboard = lazy(() => import("./pages/Dashboard"));
 const Studio = lazy(() => import("./pages/Studio"));
 const Forecast = lazy(() => import("./pages/Forecast"));
 const Intelligence = lazy(() => import("./pages/Intelligence"));
-const AdStudio = lazy(() => import("./pages/AdStudio"));
 const Projects = lazy(() => import("./pages/Projects"));
 const Analytics = lazy(() => import("./pages/Analytics"));
 const Favorites = lazy(() => import("./pages/Favorites"));
@@ -50,9 +50,10 @@ export function App() {
         <Route element={<Protected><MaintenanceGate><AppLayout /></MaintenanceGate></Protected>}>
           <Route index element={<Dashboard />} />
           <Route path="studio" element={<Studio />} />
-          <Route path="forecast" element={<Forecast />} />
-          <Route path="intelligence" element={<Intelligence />} />
-          <Route path="ads" element={<AdStudio />} />
+          <Route path="forecast" element={HIDDEN.forecast ? <Navigate to="/" replace /> : <Forecast />} />
+          <Route path="intelligence" element={HIDDEN.intelligence ? <Navigate to="/" replace /> : <Intelligence />} />
+          {/* Ad Studio was removed from the site */}
+          <Route path="ads" element={<Navigate to="/" replace />} />
           <Route path="projects" element={<Projects />} />
           <Route path="analytics" element={<Analytics />} />
           <Route path="favorites" element={<Favorites />} />

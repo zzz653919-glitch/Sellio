@@ -107,7 +107,7 @@ projectsRouter.get("/", async (req, res) => {
   const params: (string | number)[] = [user.id];
   if (q.type) { where.push("type = ?"); params.push(q.type); }
   if (q.q) { where.push("title LIKE ? ESCAPE '\\'"); params.push(likePattern(q.q)); }
-  const order = q.sort === "oldest" ? "created_at ASC" : q.sort === "title" ? "title COLLATE NOCASE ASC" : "created_at DESC";
+  const order = q.sort === "oldest" ? "created_at ASC" : q.sort === "title" ? "title COLLATE NOCASE ASC" : "updated_at DESC, created_at DESC";
   const [rows, totalRow, counts] = await Promise.all([
     all<ProjectRow>(`SELECT * FROM projects WHERE ${where.join(" AND ")} ORDER BY ${order} LIMIT ? OFFSET ?`, ...params, q.limit, q.offset),
     get<{ n: number }>(`SELECT COUNT(*) AS n FROM projects WHERE ${where.join(" AND ")}`, ...params),

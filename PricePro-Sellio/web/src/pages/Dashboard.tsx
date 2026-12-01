@@ -13,8 +13,9 @@ import { fmtPct, fmtToday, timeAgo } from "../lib/format";
 import { useI18n } from "../lib/i18n";
 import { useQty } from "../lib/qty";
 import type { PaymentItem } from "./Payment";
-import type { Activity, Generation, Usage, User } from "../lib/types";
+import type { Activity, Generation, Project, Usage, User } from "../lib/types";
 import { PLAN_NAME } from "../lib/types";
+import { HIDDEN } from "../lib/hidden";
 
 type DashboardData = {
   user: User;
@@ -59,6 +60,41 @@ function PaymentBanner() {
   return null;
 }
 
+/** Where each kind of project opens. */
+const PROJECT_ROUTE: Partial<Record<Project["type"], (id: string) => string>> = {
+  advertisement: (id) => `/studio?generation=${id}`,
+  card_session: (id) => `/studio?tab=cards&group=${id}`,
+  scene_project: (id) => `/studio?tab=scene&project=${id}`,
+  tryon_project: (id) => `/studio?tab=tryon&project=${id}`,
+};
+
+/** The latest projects (the last worked on first). */
+function RecentProjects() {
+  const { t } = useI18n();
+  const q = useQuery({ queryKey: ["projects", "recent"], queryFn: () => get<{ items: Project[] }>("/projects?limit=12").then((r) => r.items.filter((p) => PROJECT_ROUTE[p.type]).slice(0, 4)) });
+  const items = q.data ?? [];
+  return (
+    <ServicePanel icon={<FolderKanban className="h-5 w-5" />} title={t("Recent projects")} gradient="" action={t("All projects")} to="/projects">
+      {q.isLoading ? <div className="grid grid-cols-2 gap-3">{[0, 1, 2, 3].map((i) => <div key={i} className="aspect-[4/3] animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" />)}</div>
+        : items.length === 0 ? <EmptyState icon={<FolderKanban className="h-5 w-5" />} title={t("No projects yet")} text={t("Upload a product photo to create your first ad.")} />
+        : (
+          <div className="grid grid-cols-2 gap-3" data-testid="recent-projects">
+            {items.map((p) => (
+              <Link key={p.id} to={PROJECT_ROUTE[p.type]!(p.refId)} className="group overflow-hidden rounded-xl border border-slate-200 hover:border-brand-300 dark:border-slate-800" title={p.title}>
+                {p.thumbnailUrl ? <img src={p.thumbnailUrl} alt={p.title} className="aspect-[4/3] w-full bg-slate-50 object-cover transition group-hover:scale-105 dark:bg-slate-900" loading="lazy" />
+                  : <div className="grid aspect-[4/3] place-items-center bg-slate-50 dark:bg-slate-900"><ImageIcon className="h-5 w-5 muted" /></div>}
+                <div className="p-2">
+                  <p className="truncate text-sm font-semibold">{p.title}</p>
+                  <p className="truncate text-xs muted">{timeAgo(p.updatedAt)}</p>
+                </div>
+              </Link>
+            ))}
+          </div>
+        )}
+    </ServicePanel>
+  );
+}
+
 export default function Dashboard() {
   const { t, tr } = useI18n();
   const qty = useQty();
@@ -77,7 +113,7 @@ export default function Dashboard() {
           <p className="eyebrow mb-1.5">{fmtToday()}</p>
           <h1 className="text-[26px] font-extrabold leading-tight tracking-[-0.03em] sm:text-[30px]">{greeting}, {d.user.firstName}!</h1>
           <p className="mt-1.5 max-w-xl text-[14.5px] muted">
-            {t("You are on the {plan} plan. Create advertisements and see where demand is growing — all in one place.", { plan: PLAN_NAME[d.user.plan] })}
+            {t(HIDDEN.forecast ? "You are on the {plan} plan. Turn product photos into professional selling images." : "You are on the {plan} plan. Create advertisements and see where demand is growing — all in one place.", { plan: PLAN_NAME[d.user.plan] })}
           </p>
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">
@@ -87,10 +123,10 @@ export default function Dashboard() {
       </motion.div>
 
       <PaymentBanner />
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3">
+      <div className={cx("grid grid-cols-2 gap-3 sm:gap-4", !HIDDEN.forecast && "md:grid-cols-3")}>
         <StatCard icon={<FolderKanban className="h-4 w-4" />} label={t("Total projects")} value={qty(d.stats.totalProjects)} />
         <StatCard icon={<ImageIcon className="h-4 w-4" />} label={t("Ads created")} value={qty(d.stats.adsCreated)} tone="violet" />
-        <StatCard icon={<BarChart3 className="h-4 w-4" />} label={t("Products analyzed")} value={qty(d.stats.productsAnalyzed)} hint={t("{n} forecasts completed", { n: d.stats.forecastsCompleted })} tone="cyan" />
+        {!HIDDEN.forecast && <StatCard icon={<BarChart3 className="h-4 w-4" />} label={t("Products analyzed")} value={qty(d.stats.productsAnalyzed)} hint={t("{n} forecasts completed", { n: d.stats.forecastsCompleted })} tone="cyan" />}
       </div>
 
 
@@ -107,7 +143,7 @@ export default function Dashboard() {
           {d.generations.length > 0 && <Link to="/projects?type=advertisement" className="text-sm font-medium text-brand-600 hover:underline dark:text-brand-400">{t("Previous advertising projects →")}</Link>}
         </ServicePanel>
 
-        <ServicePanel icon={<LineChart className="h-5 w-5" />} title={t("Demand Forecast")} gradient="" action={t("View Forecast")} to="/forecast">
+        {HIDDEN.forecast ? <RecentProjects /> : <ServicePanel icon={<LineChart className="h-5 w-5" />} title={t("Demand Forecast")} gradient="" action={t("View Forecast")} to="/forecast">
           {d.analyses.length === 0 ? (
             <EmptyState icon={<LineChart className="h-5 w-5" />} title={t("No analyses yet.")} text={t("See where demand for a product is growing — worldwide and by country.")} />
           ) : (
@@ -127,7 +163,7 @@ export default function Dashboard() {
               );
             })
           )}
-        </ServicePanel>
+        </ServicePanel>}
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">

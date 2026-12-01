@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "framer-motion";
-import { ChevronDown, Download, ImagePlus, Loader2, PencilLine, RefreshCw, SlidersHorizontal, Sparkles, Trash2, UploadCloud, Wand2, XCircle } from "lucide-react";
+import { ChevronDown, Download, ImagePlus, Loader2, RefreshCw, SlidersHorizontal, Sparkles, Trash2, UploadCloud, Wand2, XCircle } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type DragEvent } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { ErrorAlert, FavoriteButton, IntegrationNotice, SaveProjectButton } from "../components/shared";
-import { Alert, Badge, Button, Card, ConfirmDialog, EmptyState, Field, Input, PageHeader, Select, Spinner, Tabs, cx, useToast } from "../components/ui";
+import { Alert, Badge, Button, Card, ConfirmDialog, EmptyState, Field, Input, PageHeader, Select, Spinner, cx, useToast } from "../components/ui";
 import { del, errorMessage, get, post, upload } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { fmtBytes, timeAgo } from "../lib/format";
@@ -14,8 +14,7 @@ import type { Generation, StudioOptions, Upload } from "../lib/types";
 /** Ready-made change requests for a finished advertisement (the user can also type their own). */
 const EDIT_IDEAS = ["Make the background darker", "Put it on a wooden table", "Make the light warmer", "Add a little more space around the product", "Make it look more premium", "Make the product black", "Hang it on a hanger", "Put it on a mannequin"];
 
-const CardsTab = lazy(() => import("../cards/CardsTab"));
-const AnglesTab = lazy(() => import("../angles/AnglesTab"));
+const CardEditorPage = lazy(() => import("../cards/EditorPage"));
 const ScenesTab = lazy(() => import("../scenes/ScenesTab"));
 
 function statusTone(s: Generation["status"]) {
@@ -55,7 +54,6 @@ function ResultPanel({ id }: { id: string }) {
   const toast = useToast();
   const qc = useQueryClient();
   const [, setParams] = useSearchParams();
-  const navigate = useNavigate();
   const [change, setChange] = useState("");
   const q = useQuery({
     queryKey: ["generation", id],
@@ -141,8 +139,6 @@ function ResultPanel({ id }: { id: string }) {
             <a href={`${g.resultUrl}?download=1`}><Button size="sm" icon={<Download className="h-4 w-4" />}>{t("Download")}</Button></a>
             <SaveProjectButton type="advertisement" refId={g.id} projectId={g.projectId} invalidate={["generation", id]} />
             <FavoriteButton itemType="advertisement" refId={g.id} favoriteId={g.favoriteId} invalidate={["generation", id]} />
-            <Button size="sm" variant="secondary" icon={<PencilLine className="h-4 w-4" />} data-testid="open-in-editor"
-              onClick={() => navigate(`/ads?tab=templates&tpl=photo-ad&photo=${encodeURIComponent(g.resultUrl!)}`)}>{t("Open in editor")}</Button>
             <Button size="sm" variant="secondary" loading={retry.isPending} onClick={() => retry.mutate()} icon={<RefreshCw className="h-4 w-4" />}>{t("Generate Again")}</Button>
           </div>
           <div className="space-y-3 rounded-xl border border-slate-200 p-4 dark:border-slate-800" data-testid="ai-edit">
@@ -177,12 +173,11 @@ export default function Studio() {
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
   const currentId = params.get("generation");
-  // Three sections: AI photo (Premium / Creative / Marketplace, try-on decided by the AI), product cards,
-  // multi-angle. The classic one-step advertisement and earlier try-on projects still open from links.
+  // One section: AI photo (Premium / Creative / Marketplace, try-on decided by the AI). The card editor opens from
+  // AI photo and My Projects; the classic one-step advertisement and earlier try-on projects still open from links.
   const raw = params.get("tab");
   const classic = raw === "ads" || (!raw && Boolean(params.get("generation") || params.get("product")));
-  const tab = raw === "cards" ? "cards" : raw === "angles" ? "angles" : raw === "tryon" ? "tryon" : classic ? "ads" : "scene";
-  const top = tab === "cards" || tab === "angles" ? tab : "image";
+  const tab = raw === "cards" ? "cards" : raw === "tryon" ? "tryon" : classic ? "ads" : "scene";
 
   const onAds = tab === "ads";
   const options = useQuery({ queryKey: ["studio-options"], queryFn: () => get<StudioOptions>("/studio/options"), enabled: onAds });
@@ -272,15 +267,12 @@ export default function Studio() {
   return (
     <div>
       <PageHeader icon={<Sparkles className="h-6 w-6" />} title={t("AI Product Studio")} subtitle={t("Turn ordinary product photos into professional advertising images.")} />
-      <div className="mb-6 overflow-x-auto" data-testid="studio-tabs">
-        <Tabs value={top} onChange={(v) => setParams(v === "image" ? {} : { tab: v })} tabs={[{ value: "image", label: t("AI photo") }, { value: "cards", label: t("Product cards") }, { value: "angles", label: t("Multi-angle") }]} />
-      </div>
       {(tab === "ads" || tab === "tryon") && (
         <div className="mb-5" data-testid="studio-classic"><Alert tone="info" action={<Button size="sm" variant="secondary" onClick={() => setParams({})}>{t("Open AI photo")}</Button>}>
           {t(tab === "ads" ? "Classic AI advertisement and its history. New photos are made in AI photo: choose Premium, Creative or Marketplace there." : "An earlier virtual try-on project. New try-on photos are made in AI photo: the AI puts wearable products on a model by itself.")}
         </Alert></div>
       )}
-      {tab === "scene" || tab === "tryon" ? <Suspense fallback={<div className="grid place-items-center py-16"><Spinner /></div>}><ScenesTab key={tab} kind={tab === "tryon" ? "tryon" : "scene"} /></Suspense> : tab === "angles" ? <Suspense fallback={<div className="grid place-items-center py-16"><Spinner /></div>}><AnglesTab /></Suspense> : tab === "cards" ? <Suspense fallback={<div className="grid place-items-center py-16"><Spinner /></div>}><CardsTab /></Suspense> : (<>
+      {tab === "scene" || tab === "tryon" ? <Suspense fallback={<div className="grid place-items-center py-16"><Spinner /></div>}><ScenesTab key={tab} kind={tab === "tryon" ? "tryon" : "scene"} /></Suspense> : tab === "cards" ? <Suspense fallback={<div className="grid place-items-center py-16"><Spinner /></div>}><CardEditorPage /></Suspense> : (<>
       {opts && !opts.configured && <div className="mb-6"><IntegrationNotice service="imageGeneration" /></div>}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">

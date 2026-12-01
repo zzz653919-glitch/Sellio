@@ -12,6 +12,7 @@ import { useAuth } from "../lib/auth";
 import { usePlatformStatus } from "../lib/status";
 import { useI18n } from "../lib/i18n";
 import type { User } from "../lib/types";
+import { HIDDEN } from "../lib/hidden";
 
 function AuthShell({ title, subtitle, children }: { title: string; subtitle?: string; children: ReactNode }) {
   const { t } = useI18n();
@@ -23,7 +24,7 @@ function AuthShell({ title, subtitle, children }: { title: string; subtitle?: st
           <h2 className="text-4xl font-extrabold leading-tight tracking-[-0.03em]">{t("Product intelligence for modern sellers")}</h2>
           {[
             { icon: Sparkles, title: "AI Product Studio", text: "Turn product photos into professional advertisements." },
-            { icon: LineChart, title: "Demand Forecast", text: "See where demand for a product is growing — worldwide and by country." },
+            ...(HIDDEN.forecast ? [] : [{ icon: LineChart, title: "Demand Forecast", text: "See where demand for a product is growing — worldwide and by country." }]),
           ].map(({ icon: Icon, title: ft, text }) => (
             <div key={ft} className="flex gap-3">
               <span className="tile"><Icon className="h-5 w-5" /></span>

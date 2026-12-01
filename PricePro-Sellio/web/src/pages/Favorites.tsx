@@ -9,6 +9,7 @@ import { fmtDate } from "../lib/format";
 import { useDebounced } from "../lib/hooks";
 import { useI18n } from "../lib/i18n";
 import type { Favorite, FavoriteType } from "../lib/types";
+import { HIDDEN } from "../lib/hidden";
 
 const META: Record<FavoriteType, { label: string; icon: typeof Heart }> = {
   advertisement: { label: "Advertisement", icon: ImageIcon },
@@ -56,7 +57,7 @@ export default function Favorites() {
         <Tabs<"" | FavoriteType> value={type} onChange={setType} tabs={[
           { value: "", label: t("All") },
           { value: "advertisement", label: t("Advertisements") },
-          { value: "forecast", label: t("Analysis reports") },
+          ...(HIDDEN.forecast ? [] : [{ value: "forecast" as const, label: t("Analysis reports") }]),
         ]} />
         <div className="flex gap-2">
           <div className="relative flex-1 lg:w-60">

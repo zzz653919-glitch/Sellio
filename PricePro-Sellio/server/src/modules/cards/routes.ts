@@ -283,6 +283,8 @@ cardsRouter.patch("/:id", async (req, res) => {
     "UPDATE product_cards SET name = ?, layout = ?, doc_json = ?, thumb = ?, copy_json = ?, updated_at = ? WHERE id = ? AND user_id = ?",
     b.name ?? r.name, b.layout ?? r.layout, b.doc ? JSON.stringify(b.doc) : r.doc_json, b.thumb ?? r.thumb, b.copy ? JSON.stringify(b.copy) : r.copy_json, nowIso(), r.id, user.id,
   );
+  // My Projects lists the latest work first
+  await run("UPDATE projects SET updated_at = ? WHERE user_id = ? AND type = 'card_session' AND ref_id = ?", nowIso(), user.id, r.group_id);
   res.json({ card: full(await owned(user.id, r.id)) });
 });
 

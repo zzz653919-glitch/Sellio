@@ -416,7 +416,7 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
       try { await patch(`/scenes/projects/${p!.id}`, { cardGroups: [...p!.cardGroups, groupId.group] }); } catch { /* the card is saved anyway */ }
       return groupId;
     },
-    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["cards"] }); qc.invalidateQueries({ queryKey: ["projects"] }); nav(`/studio?tab=cards&group=${r.group}&card=${r.card}`); },
+    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["cards"] }); qc.invalidateQueries({ queryKey: ["projects"] }); nav(`/studio?tab=cards&card=${r.card}&from=${p!.id}`); },
     onError: (e) => toast("error", errorMessage(e)),
   });
   const remove = useMutation({
@@ -648,7 +648,7 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
               <h3 className="font-semibold">{t("Product cards made from these images")}</h3>
               <div className="grid grid-cols-3 gap-3 sm:grid-cols-4 xl:grid-cols-6">
                 {projectCards.map((c) => (
-                  <button key={c.id} type="button" onClick={() => nav(`/studio?tab=cards&group=${c.groupId}`)} className="overflow-hidden rounded-lg border border-slate-200 text-left hover:shadow-md dark:border-slate-700" title={c.name}>
+                  <button key={c.id} type="button" onClick={() => nav(`/studio?tab=cards&card=${c.id}&from=${projectId}`)} className="overflow-hidden rounded-lg border border-slate-200 text-left hover:shadow-md dark:border-slate-700" title={c.name}>
                     {c.thumb ? <img src={c.thumb} alt={c.name} className="aspect-[3/4] w-full object-contain" loading="lazy" /> : <div className="grid aspect-[3/4] place-items-center"><LayoutGrid className="h-5 w-5 muted" /></div>}
                     <p className="truncate p-1.5 text-[11px] font-semibold">{c.name}</p>
                   </button>

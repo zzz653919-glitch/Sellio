@@ -3161,4 +3161,9 @@ export const UZ: Record<string, string> = {
   "Main image": "Asosiy rasm",
   "Edit the card": "Kartochkani tahrirlash",
   "This photo is not ready yet.": "Bu rasm hali tayyor emas.",
+  "All projects": "Barcha loyihalar",
+  "No projects yet": "Hali loyihalar yo'q",
+  "Your AI photo projects, cards and uploads. The latest work comes first.": "AI rasm loyihalaringiz, kartochkalar va yuklangan rasmlar. Oxirgi ishlaganingiz birinchi turadi.",
+  "Failed operations are not counted.": "Muvaffaqiyatsiz amallar hisoblanmaydi.",
+  "You are on the {plan} plan. Turn product photos into professional selling images.": "Siz {plan} tarifidasiz. Mahsulot rasmlarini professional sotuvchi rasmlarga aylantiring.",
 };

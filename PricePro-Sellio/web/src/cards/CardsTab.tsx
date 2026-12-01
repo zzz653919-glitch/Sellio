@@ -404,7 +404,7 @@ function AiPictureEdit({ el, apply }: { el: ImageEl; apply: (src: string) => Pro
   );
 }
 
-function CardEditor({ id, onBack, onOpen }: { id: string; onBack: () => void; onOpen?: (id: string) => void }) {
+export function CardEditor({ id, onBack, onOpen }: { id: string; onBack: () => void; onOpen?: (id: string) => void }) {
   const { t } = useI18n();
   const toast = useToast();
   const qc = useQueryClient();

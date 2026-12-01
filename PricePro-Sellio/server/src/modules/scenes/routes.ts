@@ -808,7 +808,10 @@ async function startMany(userId: string, p: ProjectRow, product: Product, concep
       throw err;
     }
   }
-  await run("UPDATE scene_projects SET updated_at = ? WHERE id = ?", nowIso(), p.id);
+  const now = nowIso();
+  await run("UPDATE scene_projects SET updated_at = ? WHERE id = ?", now, p.id);
+  // My Projects lists the latest work first
+  await run("UPDATE projects SET updated_at = ? WHERE user_id = ? AND type = ? AND ref_id = ?", now, userId, PROJECT_TYPE[p.kind], p.id);
   return { created, limitMessage, limitResetsAt };
 }
 
