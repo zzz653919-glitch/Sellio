@@ -42,10 +42,17 @@ test("studio modes: Premium, Creative and Marketplace give different instruction
   const systems: string[] = [];
   let product: Record<string, unknown> = JACKET;
   let person = true; // the AI's own choice in the mock
+  let broken = false;
   setLlmFetchForTests((async (_u: string, init: { body: string }) => {
     const body = JSON.parse(init.body);
     systems.push(String(body.messages[0].content) + "\n" + (body.messages[1].content as { type: string; text?: string }[]).find((x) => x.type === "text")!.text);
-    return openai({ product, concepts: [concept("Velvet Noir", "luxury", person)] });
+    if (broken) return openai({ product, concepts: [{ title: "x" }] }); // unusable plan
+    const n = Number(/Design (\d+) original/.exec(systems.at(-1)!)?.[1] ?? 1);
+    return openai({ product, concepts: Array.from({ length: n }, (_, i) => ({
+      ...concept(i === 0 ? "Velvet Noir" : `Scene ${i + 1}`, i % 2 ? "lifestyle" : "luxury", person),
+      listingRole: i === 0 ? "main" : "lifestyle", colors: ["#111111", "#d4af37", "zz"],
+      typography: { headline: "Yangi kolleksiya", font: "Playfair Display", placement: "bottom", color: "#ffffff" },
+    })) });
   }) as never);
   c.OPENAI_API_KEY = "o-key"; features.llm = true;
   try {
@@ -92,30 +99,54 @@ test("studio modes: Premium, Creative and Marketplace give different instruction
     assert.doesNotMatch(calls.at(-1)!.prompt, /VIRTUAL TRY-ON/);
     assert.doesNotMatch(systems.at(-1)!, /VIRTUAL TRY-ON/);
 
-    // MARKETPLACE (Uzum, 3:4): fixed listing rules, no AI text request, cut to 3:4, angles per shot
+    // MARKETPLACE (Uzum, 3:4): stage 1 — the AI designs 4 different listing images within the platform rules (one AI call)
     const aiBefore = (await client.get("/api/subscription")).data.usage.metrics.ai.used;
-    const mk = (await client.post("/api/scenes/projects", { uploadId: await upload(client), studioMode: "marketplace", platform: "uzum", generate: 2 })).data.project;
+    const mk = (await client.post("/api/scenes/projects", { uploadId: await upload(client), studioMode: "marketplace", platform: "uzum", generate: 4 })).data.project;
+    assert.match(systems.at(-1)!, /MARKETPLACE MODE for Uzum Market/);
+    assert.match(systems.at(-1)!, /MAIN listing image/);
+    assert.match(systems.at(-1)!, /"typography": \{"headline"/);
+    assert.match(systems.at(-1)!, /Design 4 original advertising concepts/);
+    assert.equal((await client.get("/api/subscription")).data.usage.metrics.ai.used, aiBefore + 1, "one AI call for the analysis and all 4 plans");
+    assert.equal(mk.items.length, 4);
     assert.equal(mk.config.concept.mode, "marketplace");
     assert.equal(mk.config.concept.platform, "uzum");
-    assert.equal(mk.config.concept.model.use, true, "Uzum allows model photos: the jacket is worn");
+    assert.equal(mk.concepts[0].listingRole, "main");
+    assert.deepEqual(mk.concepts[0].colors, ["#111111", "#D4AF37"], "invalid colours are dropped");
+    assert.deepEqual(mk.concepts[0].typography, { headline: "Yangi kolleksiya", font: "Playfair Display", placement: "bottom", color: "#FFFFFF" });
     let s = await settle(client, mk.id);
-    const m1 = calls.at(-2)!, m2 = calls.at(-1)!;
-    assert.match(m1.prompt, /marketplace product photo for Uzum Market/);
-    assert.match(m1.prompt, /perfectly even pure white background \(#FFFFFF\)/);
-    assert.match(m1.prompt, /filling about 85%/);
-    assert.match(m1.prompt, /cropped to 3:4/);
-    assert.match(m1.prompt, /front view/);
-    assert.match(m2.prompt, /three-quarter view/);
-    assert.doesNotMatch(m1.prompt, /PREMIUM MODE|CREATIVE MODE|Creative concept/);
-    assert.equal(m1.size, "1024x1536");
-    const file = await client.get(`/api/files/${s.items[0].resultUploadId}`);
-    assert.equal(file.status, 200);
+    // stage 2 — the image model gets the original photo and each plan
+    const four = calls.slice(-4);
+    const main = four.find((x) => /main listing image/.test(x.prompt))!;
+    const life = four.filter((x) => x !== main);
+    assert.ok(main, "the main image");
+    assert.match(main.prompt, /perfectly even pure white background \(#FFFFFF\)/);
+    assert.match(main.prompt, /filling about 85%/);
+    assert.match(main.prompt, /cropped to 3:4/);
+    assert.match(main.prompt, /space at the bottom for a headline/);
+    assert.equal(life.length, 3);
+    assert.ok(life.every((x) => /Design concept "Scene \d"/.test(x.prompt) && /The product in the Scene \d set/.test(x.prompt) && !/perfectly even/.test(x.prompt)), "the other images are the AI's own scenes");
+    assert.equal(new Set(four.map((x) => /Design concept "([^"]+)"/.exec(x.prompt)?.[1])).size, 4, "four different plans");
+    assert.match(main.prompt, /THE PRODUCT MUST STAY EXACTLY THE SAME/);
+    assert.equal(main.size, "1024x1536");
     const dims = await get<{ width: number; height: number }>("SELECT width, height FROM uploads WHERE id = ?", s.items[0].resultUploadId);
     assert.ok(Math.abs(dims!.width / dims!.height - 3 / 4) < 0.01, `cut to 3:4 (${dims!.width}×${dims!.height})`);
-    // more marketplace photos: no AI text request at all
+    // more photos: new plans from the AI (fresh looks)
     await client.post(`/api/scenes/projects/${mk.id}/generate`, { count: 1 });
     s = await settle(client, mk.id);
-    assert.equal((await client.get("/api/subscription")).data.usage.metrics.ai.used, aiBefore + 1, "only the analysis of the new product");
+    assert.equal((await client.get("/api/subscription")).data.usage.metrics.ai.used, aiBefore + 2);
+    // an unusable AI plan: an error, nothing generated and nothing counted
+    broken = true;
+    const usedImages = (await client.get("/api/subscription")).data.usage.metrics.requests.used;
+    const bad = await client.post(`/api/scenes/projects/${mk.id}/generate`, { count: 2 });
+    assert.equal(bad.status, 502, JSON.stringify(bad.data));
+    assert.match(bad.data.error.message, /no usable creative concept/);
+    assert.equal((await client.get("/api/subscription")).data.usage.metrics.ai.used, aiBefore + 2);
+    assert.equal((await client.get("/api/subscription")).data.usage.metrics.requests.used, usedImages);
+    broken = false;
+    // favourites
+    const fav = await client.patch(`/api/scenes/items/${s.items[1].id}`, { favorite: true });
+    assert.equal(fav.data.item.favorite, true);
+    assert.equal((await client.get(`/api/scenes/projects/${mk.id}`)).data.project.items[1].favorite, true);
 
     // an administrator changes Amazon's rules: the new rules are used; a mug is shown alone
     await saveSetting("marketplaceSpecs", { amazon: { background: "#F2F2F2", fill: 70, shadow: "none" } }, null);
@@ -126,6 +157,7 @@ test("studio modes: Premium, Creative and Marketplace give different instruction
     assert.match(a.prompt, /off-white\) background \(#F2F2F2\)/);
     assert.match(a.prompt, /filling about 70%/);
     assert.match(a.prompt, /no shadow and no reflection/);
+    assert.match(a.prompt, /main listing image/);
     assert.match(a.prompt, /The product alone: no person/);
     assert.equal(a.size, "1024x1024");
     assert.doesNotMatch(a.prompt, /cropped to/);

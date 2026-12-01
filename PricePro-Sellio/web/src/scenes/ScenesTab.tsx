@@ -7,17 +7,17 @@
  * Projects remember the product analysis, every concept, the directions and the photos (Scene Memory).
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowLeft, Brain, Camera, Check, Copy, Download, Eye, ImagePlus, LayoutGrid, Lightbulb, Loader2, Palette, Pencil, Plus, RefreshCw, Shirt, Sparkles, Trash2, UploadCloud, Users, Wand2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Brain, Camera, Copy, Download, Eye, ImagePlus, LayoutGrid, Lightbulb, Loader2, Palette, Pencil, PencilLine, Plus, RefreshCw, Shirt, Sparkles, Star, Trash2, UploadCloud, Users, Wand2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ErrorAlert, IntegrationNotice, LimitRenew } from "../components/shared";
-import { Alert, Badge, Button, Card, ConfirmDialog, EmptyState, Field, Input, Select, Tabs, Toggle, cx, useToast } from "../components/ui";
+import { Alert, Badge, Button, Card, ConfirmDialog, EmptyState, Field, Input, Select, Toggle, cx, useToast } from "../components/ui";
 import { del, errorMessage, get, patch, post, upload } from "../lib/api";
 import { timeAgo } from "../lib/format";
 import { useI18n } from "../lib/i18n";
 import { imageResetsAt, renewsText } from "../lib/limit";
 import type { Usage } from "../lib/types";
-import { CreateCard } from "../cards/CreateCard";
+import { openInEditor, PipelineSteps } from "./pipeline";
 import { SlideViewer } from "../cards/SlideViewer";
 import { useCards } from "../cards/common";
 import { ModeCards, ModeOptions, type MarketSpec, type StudioMode } from "./ModeCards";
@@ -28,6 +28,8 @@ type Concept = {
   model: { use: boolean; age: "adult" | "child" | "none"; description: string; pose: string; styling: string };
   lighting: string; camera: string; composition: string; style: string; effects: string; scenePrompt: string;
   styleFamily?: string; palette?: string; mode?: StudioMode; platform?: string;
+  colors?: string[]; productPosition?: string; listingRole?: "main" | "lifestyle" | "detail" | "feature";
+  typography?: { headline: string; font: string; placement: "top" | "bottom" | "left" | "right" | "none"; color: string };
   local: Partial<Record<"title" | "summary" | "why" | "environment" | "accessories" | "model" | "photography", string>>;
 };
 type Product = {
@@ -47,7 +49,7 @@ type Config = {
   mode: "auto" | "custom"; instructions: string; quality: "low" | "medium" | "high"; ratio: "1:1" | "2:3" | "3:2"; concept: Concept | null; modelPref?: ModelPref;
   studioMode?: StudioMode; platform?: string; tryon?: "auto" | "off";
 };
-type Item = { id: string; generationId: string; concept: Concept | null; instructions: string; status: string; resultUrl: string | null; resultUploadId: string | null; error: string | null; createdAt: string };
+type Item = { id: string; generationId: string; favorite?: boolean; concept: Concept | null; instructions: string; status: string; resultUrl: string | null; resultUploadId: string | null; error: string | null; createdAt: string };
 type Project = {
   id: string; kind: Kind; notWearable: boolean; name: string; uploadId: string; originalUrl: string; product: Product | null; concepts?: Concept[]; config: Config; analysisError: string | null;
   photos: { uploadId: string; url: string }[]; cardGroups: string[]; imageCount: number; createdAt: string; updatedAt: string; items?: Item[];
@@ -90,7 +92,9 @@ function NewProject({ onCreated, kind, choice }: { onCreated: (id: string, limit
   const tryon = kind === "tryon";
   const [modelPref, setModelPref] = useState<ModelPref>("auto");
   // photos made right away after the analysis ("0": show the concept first)
-  const [count, setCount] = useState(tryon ? "2" : "1");
+  const [count, setCount] = useState(tryon ? "2" : choice.studioMode === "marketplace" ? "4" : "1");
+  // Marketplace mode: 4 different designs by default
+  useEffect(() => { if (choice.studioMode === "marketplace") setCount("4"); }, [choice.studioMode]);
   const ref = useRef<HTMLInputElement>(null);
   const send = useUploadPhoto();
   const [stage, setStage] = useState<"idle" | "upload" | "analyse">("idle");
@@ -122,6 +126,12 @@ function NewProject({ onCreated, kind, choice }: { onCreated: (id: string, limit
         <p className="max-w-md text-xs muted">{stage === "analyse" ? t(tryon ? "Then the photos start by themselves. This takes up to half a minute." : "It works out what the product is and invents an advertising concept for it. This takes up to half a minute.")
           : t(tryon ? "Clothing, shoes, watches, glasses, bags, jewellery, caps and hats. A clear photo of the whole product, without a person, works best." : "Any product: clothing, shoes, bags, perfume, electronics, furniture, food… A clear photo of the whole product works best.")}</p>
       </div>
+      {stage === "analyse" && (
+        <div data-testid="new-pipeline">
+          {/* one AI call analyses the product, designs the concepts and starts the images */}
+          <PipelineSteps active={Number(count) > 0 ? [0, 1, 2] : [0, 1]} done={[]} />
+        </div>
+      )}
       {(
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {<div><p className="mb-1.5 text-sm font-semibold">{t("Model (for wearable products)")}</p><Chips value={modelPref} onChange={setModelPref} options={MODEL_PREF} testId="tryon-model" /></div>}
@@ -301,7 +311,6 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
   const nav = useNavigate();
   const [params, setParams] = useSearchParams();
   const projectId = params.get("project");
-  const mode = params.get("mode") === "cards" ? "cards" : "photos";
   const go = (p: Record<string, string>) => setParams({ tab: tryon ? "tryon" : "scene", ...p });
   const sendPhoto = useUploadPhoto();
 
@@ -330,13 +339,14 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
   }, [dirty, ctl, p]);
 
   const [count, setCount] = useState(1);
+  // Marketplace mode: 4 different designs by default
+  useEffect(() => { if (p?.config.studioMode === "marketplace") setCount(4); }, [p?.id, p?.config.studioMode]);
   const [choice, setChoiceState] = useState<ModeChoice>(() => {
     try { const v = JSON.parse(localStorage.getItem("pp_studio_mode") ?? "null"); if (v?.studioMode) return { ...v, tryon: "auto" }; } catch { /* storage unavailable */ }
     return { studioMode: "creative", platform: "uzum", tryon: "auto" };
   });
   const setChoice = (c: ModeChoice) => { setChoiceState(c); try { localStorage.setItem("pp_studio_mode", JSON.stringify(c)); } catch { /* ignore */ } };
   const [variety, setVariety] = useState<"concepts" | "shots">("concepts");
-  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [viewing, setViewing] = useState<number | null>(null);
   const [toDelete, setToDelete] = useState<Item | null>(null);
   const [delProject, setDelProject] = useState(false);
@@ -394,9 +404,24 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
     onSuccess: () => refresh(),
     onError: (e) => toast("error", errorMessage(e)),
   });
+  const favorite = useMutation({
+    mutationFn: ({ id, favorite: fav }: { id: string; favorite: boolean }) => patch(`/scenes/items/${id}`, { favorite: fav }),
+    onSuccess: () => refresh(),
+    onError: (e) => toast("error", errorMessage(e)),
+  });
+  /** Open a generated image in the card editor (with the AI's headline and typography); kept in My Projects. */
+  const editCard = useMutation({
+    mutationFn: async (it: Item) => {
+      const groupId = await openInEditor(it, p!, o?.platforms ?? {}, t);
+      try { await patch(`/scenes/projects/${p!.id}`, { cardGroups: [...p!.cardGroups, groupId.group] }); } catch { /* the card is saved anyway */ }
+      return groupId;
+    },
+    onSuccess: (r) => { qc.invalidateQueries({ queryKey: ["cards"] }); qc.invalidateQueries({ queryKey: ["projects"] }); nav(`/studio?tab=cards&group=${r.group}&card=${r.card}`); },
+    onError: (e) => toast("error", errorMessage(e)),
+  });
   const remove = useMutation({
     mutationFn: (id: string) => del(`/scenes/items/${id}`),
-    onSuccess: (_r, id) => { setToDelete(null); setSelected((x) => { const n = new Set(x); n.delete(id); return n; }); refresh(); },
+    onSuccess: () => { setToDelete(null); refresh(); },
     onError: (e) => toast("error", errorMessage(e)),
   });
   const analyse = useMutation({
@@ -438,8 +463,7 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
     ...items.map((i, k) => ({ id: i.id, label: i.concept ? titleOf(i.concept) : `${t("Photo")} ${k + 1}`, src: i.resultUrl, uploadId: i.resultUploadId, item: i })),
   ] : []), [p, items, t]);
   const ready = gallery.filter((g) => g.src && g.uploadId);
-  const chosen = ready.filter((g) => selected.has(g.id));
-  const toggle = (id: string) => setSelected((x) => { const n = new Set(x); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const favCount = items.filter((i) => i.favorite).length;
   const projectCards = (cards.data ?? []).filter((c) => (p?.cardGroups ?? []).includes(c.groupId));
 
   const o = options.data;
@@ -487,9 +511,6 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
     <div className="flex flex-wrap items-center gap-2">
       <Button variant="ghost" size="sm" icon={<ArrowLeft className="h-4 w-4" />} onClick={() => go({})}>{t(tryon ? "Try-on projects" : "Creative projects")}</Button>
       <h2 className="min-w-0 flex-1 truncate text-lg font-bold">{p.product?.local?.productName || p.name}</h2>
-      <Tabs value={mode} onChange={(v) => go({ project: p.id, ...(v === "cards" ? { mode: "cards" } : {}) })} tabs={[
-        { value: "photos", label: t("Product photos") }, { value: "cards", label: t("Product cards") },
-      ]} />
       <Button size="sm" variant="ghost" icon={<Trash2 className="h-4 w-4" />} onClick={() => setDelProject(true)}>{t("Delete")}</Button>
     </div>
   );
@@ -498,40 +519,7 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
       loading={removeProject.isPending} onClose={() => setDelProject(false)} onConfirm={() => removeProject.mutate()} />
   );
 
-  if (mode === "cards") {
-    return (
-      <div className="space-y-5" data-testid="scenes">
-        {header}
-        {chosen.length === 0 ? (
-          <Card className="space-y-3 p-6 text-center" data-testid="scene-cards-empty">
-            <LayoutGrid className="mx-auto h-8 w-8 text-brand-500" />
-            <p className="font-semibold">{t("Choose the images for the cards first")}</p>
-            <p className="text-sm muted">{t("Tick the best photos in Product photos, then press Create product cards.")}</p>
-            <div><Button onClick={() => go({ project: p.id })}>{t("Go to Product photos")}</Button></div>
-          </Card>
-        ) : (
-          <CreateCard key={chosen.map((c) => c.id).join(",")} preset={{ photos: chosen.map((c) => ({ src: c.src!, uploadId: c.uploadId! })), name: p.product?.local?.productName || p.name }}
-            backLabel={t("Back to photos")} onCancel={() => go({ project: p.id })}
-            onDone={async (groupId) => {
-              try { await patch(`/scenes/projects/${p.id}`, { cardGroups: [...p.cardGroups, groupId] }); } catch { /* the cards are saved anyway */ }
-              refresh();
-              qc.invalidateQueries({ queryKey: ["cards"] });
-              nav(`/studio?tab=cards&group=${groupId}`);
-            }} />
-        )}
-        {confirmDelete}
-      </div>
-    );
-  }
-
   const blocked = Boolean(renews);
-  const suggestions = o?.suggestions ?? [];
-  const addSuggestion = (s: string) => {
-    const tx = t(s);
-    const cur = ctl.instructions.trim();
-    if (cur.toLowerCase().includes(tx.toLowerCase())) return;
-    setCtl({ mode: "custom", instructions: (cur ? `${cur.replace(/[.;,]\s*$/, "")}; ${tx}` : tx).slice(0, 400) });
-  };
   return (
     <div className="space-y-5" data-testid="scenes">
       {header}
@@ -560,26 +548,10 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
             )}
             {market && (
               <Alert tone="info" title={t("Marketplace mode")}>
-                {t("The photos follow the {platform} image rules. Several photos show different angles: front, three-quarter, side and a detail.", { platform: t(o?.platforms?.[p.config.platform ?? "uzum"]?.label ?? "") })}
+                {t("OpenAI designs every image for {platform}: the first is the main listing image on a clean background, the others are different selling images. 4 variations by default.", { platform: t(o?.platforms?.[p.config.platform ?? "uzum"]?.label ?? "") })}
               </Alert>
             )}
-            {!market && <>
-            <Tabs value={ctl.mode} onChange={(v) => setCtl({ mode: v })} tabs={[{ value: "auto", label: t("Auto creative") }, { value: "custom", label: t("Custom directions") }]} />
-            {ctl.mode === "auto" ? (
-              <p className="text-sm muted" data-testid="scene-auto-text">{t("The AI decides the whole scene. Just press Generate.")}</p>
-            ) : (
-              <div className="space-y-2">
-                <textarea className="input min-h-[72px]" value={ctl.instructions} maxLength={400} placeholder={t("e.g. make it more luxurious, use a natural environment")} onChange={(e) => setCtl({ instructions: e.target.value })} data-testid="scene-custom" />
-                <div className="flex flex-wrap gap-1.5" data-testid="scene-suggestions">
-                  {suggestions.map((s) => (
-                    <button key={s} type="button" onClick={() => addSuggestion(s)} className="rounded-full border border-slate-200 px-2.5 py-1 text-[11px] font-semibold hover:border-brand-400 hover:text-brand-700 dark:border-slate-700">+ {t(s)}</button>
-                  ))}
-                </div>
-                <p className="text-[11px] muted">{t("Your directions guide the AI; it still designs the scene itself.")}</p>
-                <Button size="sm" variant="secondary" icon={<Lightbulb className="h-4 w-4" />} loading={newConcept.isPending} disabled={!ctl.instructions.trim()} onClick={() => newConcept.mutate()} data-testid="scene-redesign">{t("Show the concept for my directions")}</Button>
-              </div>
-            )}
-            </>}
+
             <div>
               <p className="mb-1.5 text-sm font-semibold">{t("Number of photos")}</p>
               <div className="flex gap-1.5" data-testid="scene-count">
@@ -588,7 +560,7 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
                     className={cx("flex-1 rounded-lg border py-1.5 text-sm font-bold transition", count === n ? "border-brand-500 bg-brand-600 text-white" : "border-slate-200 hover:border-brand-300 dark:border-slate-700")}>{n}</button>
                 ))}
               </div>
-              {!market && (
+              {(
                 <div className="mt-2 grid grid-cols-2 gap-1.5" role="radiogroup" data-testid="scene-variety">
                   {([["concepts", "New look every time", "Each photo is a new campaign: style, setting, light, colours and pose"], ["shots", "Keep this concept", "More shots of the concept above"]] as const).map(([v, label, hint]) => (
                     <button key={v} type="button" role="radio" aria-checked={variety === v} onClick={() => setVariety(v)} data-variety={v}
@@ -620,15 +592,13 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="font-semibold">{t("5. Results")}</h3>
-            <span className="text-xs muted">{t("{n} selected", { n: chosen.length })}</span>
-            <button type="button" className="text-xs font-semibold text-brand-600" onClick={() => setSelected(new Set(ready.map((g) => g.id)))}>{t("Select all")}</button>
-            <div className="flex-1" />
-            <Button icon={<LayoutGrid className="h-4 w-4" />} disabled={chosen.length === 0} onClick={() => go({ project: p.id, mode: "cards" })} data-testid="scene-to-cards">{t("Create product cards")}</Button>
+            {favCount > 0 && <span className="inline-flex items-center gap-1 text-xs muted"><Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />{t("{n} favourites", { n: favCount })}</span>}
           </div>
-          {running && (
-            <div className="space-y-1" data-testid="scene-progress">
-              <div className="h-2 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800"><div className="h-full rounded-full bg-brand-600 transition-all" style={{ width: `${items.length ? Math.round((done / items.length) * 100) : 0}%` }} /></div>
-              <p className="text-xs muted">{t("The AI photographer is working: {done}/{total}. You can leave this page — the photos are saved.", { done, total: items.length })}</p>
+          {(generate.isPending || running) && (
+            <div className="space-y-2 rounded-xl border border-[var(--v-line)] p-3" data-testid="scene-progress">
+              <PipelineSteps active={generate.isPending ? [1, 2] : [3]} done={generate.isPending ? [0] : [0, 1, 2]} note={running ? `${done}/${items.length}` : undefined} />
+              {running && <div className="h-2 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800"><div className="h-full rounded-full bg-brand-600 transition-all" style={{ width: `${items.length ? Math.round((done / items.length) * 100) : 0}%` }} /></div>}
+              <p className="text-xs muted">{t("You can leave this page — the photos are saved.")}</p>
             </div>
           )}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3" data-testid="scene-gallery">
@@ -637,7 +607,7 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
               const isReady = Boolean(g.src && g.uploadId);
               const idx = ready.findIndex((x) => x.id === g.id);
               return (
-                <div key={g.id} data-item={g.id} className={cx("card overflow-hidden transition", selected.has(g.id) && "ring-2 ring-brand-500")}>
+                <div key={g.id} data-item={g.id} className={cx("card overflow-hidden transition", it?.favorite && "ring-2 ring-amber-400")}>
                   <div className="relative aspect-square bg-slate-100 dark:bg-slate-800">
                     {isReady ? (
                       <button type="button" className="block h-full w-full" onClick={() => setViewing(idx)} title={t("Preview")}><img src={g.src!} alt={g.label} className="h-full w-full object-contain" loading="lazy" /></button>
@@ -646,12 +616,13 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
                     ) : (
                       <div className="grid h-full place-items-center p-3 text-center text-xs text-rose-600"><div><AlertTriangle className="mx-auto mb-1 h-5 w-5" />{it?.error ? t(it.error) : t("Failed")}</div></div>
                     )}
-                    {isReady && (
-                      <button type="button" onClick={() => toggle(g.id)} aria-pressed={selected.has(g.id)} aria-label={t("Select")} data-testid="scene-select"
-                        className={cx("absolute left-2 top-2 grid h-7 w-7 place-items-center rounded-lg border shadow", selected.has(g.id) ? "border-brand-600 bg-brand-600 text-white" : "border-white bg-white/90 text-slate-500")}>
-                        {selected.has(g.id) && <Check className="h-4 w-4" />}
+                    {isReady && it && (
+                      <button type="button" onClick={() => favorite.mutate({ id: it.id, favorite: !it.favorite })} aria-pressed={Boolean(it.favorite)} aria-label={t("Favourite")} title={t("Favourite")} data-testid="scene-favorite"
+                        className={cx("absolute left-2 top-2 grid h-7 w-7 place-items-center rounded-lg border shadow", it.favorite ? "border-amber-400 bg-amber-400 text-white" : "border-white bg-white/90 text-slate-500")}>
+                        <Star className={cx("h-4 w-4", it.favorite && "fill-white")} />
                       </button>
                     )}
+                    {it?.concept?.listingRole === "main" && <span className="absolute bottom-2 right-2 rounded-md bg-sky-600/90 px-1.5 py-0.5 text-[10px] font-bold text-white">{t("Main image")}</span>}
                     {g.id === "original" && <span className="absolute right-2 top-2 rounded-md bg-slate-900/80 px-1.5 py-0.5 text-[10px] font-bold text-white">{t("Original")}</span>}
                     {it?.concept?.styleFamily && o?.styles?.[it.concept.styleFamily] && <span className="absolute right-2 top-2 rounded-md bg-slate-900/75 px-1.5 py-0.5 text-[10px] font-semibold text-white" data-testid="scene-style">{t(o.styles[it.concept.styleFamily])}</span>}
                     {it?.instructions && <span className="absolute bottom-2 left-2 max-w-[90%] truncate rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700" title={it.instructions}>✎ {it.instructions}</span>}
@@ -662,6 +633,7 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
                     {it && !pending(it) && <button type="button" onClick={() => again.mutate({ id: it.id, kind: "regenerate" })} disabled={again.isPending || blocked} title={t("Regenerate")} aria-label={t("Regenerate")} className="rounded-lg p-1.5 muted hover:bg-[var(--v-th)]" data-testid="scene-regenerate"><RefreshCw className="h-4 w-4" /></button>}
                     {it && <button type="button" onClick={() => again.mutate({ id: it.id, kind: "variation" })} disabled={again.isPending || blocked} title={t("Another shot of this concept")} aria-label={t("Another shot of this concept")} className="rounded-lg p-1.5 muted hover:bg-[var(--v-th)]" data-testid="scene-variation"><Plus className="h-4 w-4" /></button>}
                     {it?.concept && <button type="button" onClick={() => useConcept.mutate(it.id)} title={t("Use this concept")} aria-label={t("Use this concept")} className="rounded-lg p-1.5 muted hover:bg-[var(--v-th)]" data-testid="scene-use-concept"><Lightbulb className="h-4 w-4" /></button>}
+                    {isReady && it && <button type="button" onClick={() => editCard.mutate(it)} disabled={editCard.isPending} title={t("Edit the card")} aria-label={t("Edit the card")} className="rounded-lg p-1.5 muted hover:bg-[var(--v-th)]" data-testid="scene-edit-card">{editCard.isPending && editCard.variables?.id === it.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <PencilLine className="h-4 w-4" />}</button>}
                     {isReady && <a href={`${g.src}?download=1`} title={t("Download")} aria-label={t("Download")} className="rounded-lg p-1.5 muted hover:bg-[var(--v-th)]"><Download className="h-4 w-4" /></a>}
                     {it && <button type="button" onClick={() => setToDelete(it)} title={t("Delete")} aria-label={t("Delete")} className="rounded-lg p-1.5 muted hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10" data-testid="scene-delete"><Trash2 className="h-4 w-4" /></button>}
                   </div>
@@ -692,7 +664,8 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
           slides={ready.map((g) => ({ key: g.id, title: g.label, render: (w) => <img src={g.src!} alt={g.label} style={{ width: w }} className="max-h-[70vh] bg-white object-contain" />, thumb: () => <img src={g.src!} alt="" className="aspect-square w-full object-cover" /> }))}
           footer={(k) => (
             <>
-              <Button variant="secondary" icon={selected.has(ready[k].id) ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />} onClick={() => toggle(ready[k].id)}>{selected.has(ready[k].id) ? t("Selected") : t("Select")}</Button>
+              {ready[k].item && <Button variant="secondary" icon={<Star className={cx("h-4 w-4", ready[k].item!.favorite && "fill-amber-400 text-amber-400")} />} onClick={() => favorite.mutate({ id: ready[k].item!.id, favorite: !ready[k].item!.favorite })}>{t(ready[k].item!.favorite ? "Favourite" : "Mark as favourite")}</Button>}
+              {ready[k].item && <Button variant="secondary" icon={<PencilLine className="h-4 w-4" />} loading={editCard.isPending} onClick={() => editCard.mutate(ready[k].item!)}>{t("Edit the card")}</Button>}
               <a href={`${ready[k].src}?download=1`} className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-2 text-sm font-semibold text-slate-900"><Download className="h-4 w-4" />{t("Download")}</a>
             </>
           )} />
