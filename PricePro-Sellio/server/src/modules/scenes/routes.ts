@@ -57,7 +57,11 @@ export type Product = {
 
 /** Where a wearable product goes on the body. */
 export const SLOTS = ["top", "bottom", "dress", "outerwear", "full_outfit", "footwear", "socks", "wrist", "eyewear", "headwear", "bag", "neck", "ears", "fingers", "belt", "scarf", "other"] as const;
-export type TryOn = { wearable: boolean; slot: (typeof SLOTS)[number]; placement: string; outfit: string; reason: string; local: { placement?: string; reason?: string } };
+export type TryOn = {
+  wearable: boolean; slot: (typeof SLOTS)[number]; placement: string; outfit: string; reason: string; local: { placement?: string; reason?: string };
+  /** The AI's judgement: does showing it worn by a person present THIS product best (marketplace photos follow it)? */
+  onModel?: boolean;
+};
 /** How much of the model the photo shows, so the product is clearly visible where it is worn. */
 const FRAMING: Record<TryOn["slot"], string> = {
   top: "waist-up to full-body framing; the whole garment visible, front facing or three-quarter",
@@ -148,6 +152,7 @@ export function cleanTryOn(t: Record<string, unknown>): TryOn {
   const slot = oneOf(t.slot, SLOTS, "other");
   return {
     wearable: t.wearable === true || t.wearable === "true",
+    onModel: t.onModel === undefined ? undefined : t.onModel === true || t.onModel === "true",
     slot, placement: str(t.placement, 300), outfit: str(t.outfit, 300), reason: str(t.reason, 300),
     local: localOf(t.local, ["placement", "reason"] as const, ["placement", "reason"]),
   };
@@ -209,6 +214,10 @@ DYNAMIC STYLE: every new image must look like a completely different professiona
 
 const TRYON_RULES = `
 VIRTUAL TRY-ON: this is a try-on photo shoot. Decide whether the product is worn or carried on the body (clothing, shoes, socks, watches, bracelets, glasses, hats, caps, bags, jewellery, belts, scarves…). If it is, every concept shows a person wearing or carrying THIS product exactly where it belongs ("tryon.placement"), in a pose that shows it best; the rest of the outfit is simple and complementary and never competes with the product ("tryon.outfit"). If the product is not worn (furniture, food, electronics, cosmetics bottles…), set "tryon.wearable": false and explain why in "tryon.reason".`;
+/** AI photo: the AI decides how to present the product — worn by a person, alone, in a lifestyle setting or another scene. */
+const PRESENT_RULES = `
+PRESENTATION: decide yourself, for each concept, how THIS product is shown best: worn or carried by a suitable person, the product alone, in a lifestyle setting, or another fitting advertising scene. Base it on the actual product: clothing is usually best worn; shoes, bags, watches, glasses and jewellery may be worn or shown as a product scene, whichever suits this item; perfume gets a premium product scene; electronics a fitting technology setting; furniture a realistic interior; food an appetising scene. When a person wears or carries it, it is exactly this product where it belongs ("tryon.placement"), and the rest of the outfit never competes with it ("tryon.outfit"). Set "tryon.onModel" to whether a person shows this product best.`;
+
 const MODE_RULES: Record<Exclude<StudioMode, "marketplace">, string> = {
   premium: `
 PREMIUM MODE: design luxury, high-end commercial concepts only. Colour palette limited to black, white, gold, beige, champagne and ivory (plus the product's own colours). Elegant luxury sets: polished marble or travertine, velvet, silk, brushed brass or gold, smoked glass, sculpted stone pedestals, mirror reflections. Professional studio lighting with sculpted highlights, cinematic shadows and refined reflections. Sophisticated, minimal, balanced compositions with few, refined props. Between images vary the set, surface, camera and light while staying premium.`,
@@ -216,7 +225,7 @@ PREMIUM MODE: design luxury, high-end commercial concepts only. Colour palette l
 CREATIVE MODE: act as an independent creative director. Invent unique advertising ideas: unexpected but relevant settings, experimental camera angles and perspectives, creative lighting and compositions, complementary props you choose yourself, and a different atmosphere every time. Never repeat recent designs.`,
 };
 
-const TRYON_JSON = `{"wearable": true|false, "slot": "${SLOTS.join("|")}", "placement": "exactly how and where it is worn, e.g. worn on the left wrist, dial facing out", "outfit": "complementary clothing that does not compete", "reason": "one sentence LOCAL"}`;
+const TRYON_JSON = `{"wearable": true|false, "slot": "${SLOTS.join("|")}", "placement": "exactly how and where it is worn, e.g. worn on the left wrist, dial facing out", "outfit": "complementary clothing that does not compete", "reason": "one sentence LOCAL", "onModel": true|false}`;
 
 const PRODUCT_JSON = `"product": {"productName": "short generic name", "category": "", "subcategory": "", "productType": "", "colors": [""], "shape": "", "materials": ["only if visible or obvious"], "texture": "", "style": "",
   "visibleDetails": ["prints, logos, text, hardware… exactly as seen"], "intendedUse": "", "audience": "women|men|unisex|kids|baby|pets|general",
@@ -253,7 +262,7 @@ export async function direct(userId: string, uploadId: string, opts: {
   let productJson = lang === "en" ? PRODUCT_JSON : PRODUCT_JSON.replace(/}$/, `, "local": {${productLocal}} (these texts in ${langName}, for the seller)}`);
   // The try-on assessment is always made: every mode decides whether the product is shown worn.
   productJson = productJson.replace(/}$/, `, "tryon": ${TRYON_JSON.replace("LOCAL", lang === "en" ? "" : `, "local": {"placement": "", "reason": ""} (in ${langName})`)}}`);
-  const system = `${DIRECTOR_SYSTEM}${studioMode !== "marketplace" ? MODE_RULES[studioMode] : ""}${tryon ? TRYON_RULES : ""}
+  const system = `${DIRECTOR_SYSTEM}${studioMode !== "marketplace" ? MODE_RULES[studioMode] : ""}${tryonMode === "always" ? TRYON_RULES : tryonMode === "auto" ? PRESENT_RULES : ""}
 Return JSON only, in English: {${needProduct ? `${productJson},\n` : ""}"concepts": [${opts.count} × ${CONCEPT_JSON}]}`
     + (lang === "en" ? "" : `\nIn every concept also add "local": {${conceptLocal}} written in ${LANGUAGE_NAME[lang] ?? "English"} for the seller ("model": the person decision in one short phrase, "photography": light, camera and style in one short phrase).`);
   const parts = [
@@ -277,7 +286,9 @@ Return JSON only, in English: {${needProduct ? `${productJson},\n` : ""}"concept
     .slice(0, opts.count)
     .map((c) => cleanConcept(c, product, opts.instructions))
     .map((c) => ({ ...c, mode: studioMode }))
-    .map((c) => ((tryonMode === "always" ? product.tryon?.wearable !== false : tryonMode === "auto" && product.tryon?.wearable === true) ? wornBy(c, product, opts.modelPref) : c))
+    // Try-on projects always show the product worn; otherwise the AI's own choice is kept (and a person wearing
+    // a wearable product gets the try-on rules: the model choice, a child for children's products).
+    .map((c) => ((tryonMode === "always" ? product.tryon?.wearable !== false : tryonMode === "auto" && product.tryon?.wearable === true && c.model.use) ? wornBy(c, product, opts.modelPref) : c))
     .filter((c) => c.scenePrompt || c.environment);
   if (!concepts.length) throw new AppError(502, "UPSTREAM_ERROR", "The AI returned no usable creative concept. Try again.", { service: "llm" });
   await recordAiRequest(userId, "scene_concepts");
@@ -385,9 +396,10 @@ const DEFAULT_CONFIG: Config = { mode: "auto", instructions: "", quality: "mediu
 const tryonModeOf = (kind: Kind, cfg: Config): "always" | "auto" | "off" =>
   kind === "tryon" ? "always" : cfg.tryon === "off" || (cfg.studioMode === "marketplace" && !marketSpec(cfg.platform).modelPhotos) ? "off" : "auto";
 /** Whether this product is shown on a person in this project. */
+/** Marketplace photos: on a model when the product is worn, the AI judged a person shows it best and the platform allows it. */
 function personFor(kind: Kind, cfg: Config, p: Product) {
   const m = tryonModeOf(kind, cfg);
-  return m === "always" ? p.tryon?.wearable !== false : m === "auto" && p.tryon?.wearable === true;
+  return m === "always" ? p.tryon?.wearable !== false : m === "auto" && p.tryon?.wearable === true && p.tryon.onModel !== false;
 }
 /** A concept still matches the settings (mode, marketplace, directions) unless the seller edited it by hand. */
 const matches = (c: Concept | null | undefined, cfg: Config, wanted: string): c is Concept =>
@@ -721,7 +733,8 @@ scenesRouter.delete("/projects/:id", async (req, res) => {
 async function startScene(userId: string, p: ProjectRow, product: Product, c: Concept, cfg: Config, variant: number) {
   const market = c.mode === "marketplace";
   const spec = marketSpec(c.platform ?? cfg.platform);
-  const person = market ? c.model.use : personFor(p.kind, cfg, product) || (p.kind === "tryon" && c.model.use);
+  // Try-on rules apply when a person wears this wearable product (the AI decided so in the concept).
+  const person = market ? c.model.use : p.kind === "tryon" ? product.tryon?.wearable !== false : tryonModeOf(p.kind, cfg) !== "off" && c.model.use && product.tryon?.wearable === true;
   const prompt = market ? buildMarketplacePrompt(product, c, spec, person, variant) : buildScenePrompt(product, c, cfg.mode === "custom" ? cfg.instructions : "", variant, person);
   // Marketplace images use the platform's format; 3:4 and 4:5 are cut from a portrait image.
   const size = market ? (spec.ratio === "1:1" ? "square" : "portrait") : RATIOS[cfg.ratio];

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Button, Modal, Select, cx, useToast } from "../components/ui";
 import { useI18n } from "../lib/i18n";
 import { ensureFonts, fontWeight, FONTS } from "./fonts";
+import { FontPicker } from "../components/FontPicker";
 import { exportDoc, loadSource, renderTo, sourceUrl, type ExportType } from "./render";
 import { ICON_NAMES, iconSrc, parseIcon } from "./icons";
 import { CATEGORIES, docFromTemplate, getTemplateDef } from "./templates";
@@ -289,7 +290,7 @@ function TextProps({ e, upd, focusRef }: { e: TextEl; upd: (p: Partial<TextEl>, 
       <Section title={t("Text")}>
         <textarea ref={focusRef} value={e.text} onChange={(x) => upd({ text: x.target.value }, `text:${e.id}`)} rows={3} className="input min-h-[80px] w-full resize-y" aria-label={t("Text")} />
         <div className="grid grid-cols-2 gap-2">
-          <Select value={e.font} onChange={(x) => upd({ font: x.target.value, weight: fontWeight(x.target.value, e.weight) })} options={FONTS.map((f) => ({ value: f.family, label: f.family }))} aria-label={t("Font")} />
+          <FontPicker variant="list" testId="editor-font" value={e.font} onChange={(v) => upd({ font: v, weight: fontWeight(v, e.weight) })} options={FONTS.map((f) => ({ value: f.family, label: f.family, head: f.family }))} />
           <Select value={String(e.weight)} onChange={(x) => upd({ weight: Number(x.target.value) })} options={(fam?.weights ?? [400, 700]).map((w) => ({ value: String(w), label: String(w) }))} aria-label={t("Weight")} />
         </div>
         <Slider label={t("Font size")} value={e.size} min={10} max={260} onChange={(v) => upd({ size: v }, `size:${e.id}`)} />
@@ -335,6 +336,12 @@ function ImageProps({ e, upd, onUpload, onCutOut, cutting }: { e: ImageEl; upd: 
       <Slider label={t("Zoom")} value={e.zoom ?? 1} min={0.3} max={3} step={0.01} onChange={(v) => upd({ zoom: v }, `zoom:${e.id}`)} suffix="×" />
       <Slider label={t("Move picture left / right")} value={e.dx ?? 0} min={-0.6} max={0.6} step={0.005} onChange={(v) => upd({ dx: v }, `dx:${e.id}`)} />
       <Slider label={t("Move picture up / down")} value={e.dy ?? 0} min={-0.6} max={0.6} step={0.005} onChange={(v) => upd({ dy: v }, `dy:${e.id}`)} />
+      {e.shadow && <Slider label={t("Shadow strength")} value={e.shadowK ?? 1} min={0} max={2} step={0.05} onChange={(v) => upd({ shadowK: v }, `shk:${e.id}`)} />}
+      <div className="grid grid-cols-[auto_1fr] items-center gap-2" data-testid="image-border">
+        <ColorInput label={t("Border")} value={e.border?.color ?? "#ffffff"} onChange={(c) => upd({ border: { color: c, width: e.border?.width || 6 }, ...((e.mask ?? "none") === "none" ? { mask: "rounded" as const, radius: e.radius ?? 0 } : {}) }, `bc:${e.id}`)} />
+        <Slider label={t("Border width")} value={e.border?.width ?? 0} min={0} max={40} onChange={(v) => upd({ border: { color: e.border?.color ?? "#ffffff", width: v }, ...((e.mask ?? "none") === "none" && v > 0 ? { mask: "rounded" as const, radius: e.radius ?? 0 } : {}) }, `bw:${e.id}`)} />
+      </div>
+      {e.mask === "rounded" && <Slider label={t("Corner radius")} value={e.radius ?? 0} min={0} max={300} onChange={(v) => upd({ radius: v }, `ir:${e.id}`)} />}
       <div className="flex flex-wrap gap-3 text-xs font-semibold">
         <label className="flex items-center gap-2"><input type="checkbox" checked={Boolean(e.shadow)} onChange={(x) => upd({ shadow: x.target.checked })} />{t("Shadow")}</label>
         <label className="flex items-center gap-2"><input type="checkbox" checked={Boolean(e.flip)} onChange={(x) => upd({ flip: x.target.checked })} />{t("Mirror")}</label>
@@ -438,7 +445,7 @@ export default function Editor({ templateId = "", photo, onBack, favorite = fals
   const [custom, setCustom] = useState({ w: String(doc.w), h: String(doc.h) });
   const [customOpen, setCustomOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const uploadTarget = useRef<string | "new" | null>(null);
+  const uploadTarget = useRef<string | "new" | "bg" | null>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const sel = doc.els.find((e) => e.id === selected) ?? null;
 
@@ -485,7 +492,8 @@ export default function Editor({ templateId = "", photo, onBack, favorite = fals
     setSelected(null); setShowRestored(false);
   };
   const productImage = productOf(doc);
-  const pickFile = (target: string | "new") => { uploadTarget.current = target; fileRef.current?.click(); };
+  const pickFile = (target: string | "new" | "bg") => { uploadTarget.current = target; fileRef.current?.click(); };
+  const bgPicture = doc.els.find((e): e is ImageEl => e.type === "image" && e.id.startsWith("bgpic"));
   const onFile = async (file: File | undefined, targetId?: string | "new") => {
     if (!file) return;
     try {
@@ -495,6 +503,13 @@ export default function Editor({ templateId = "", photo, onBack, favorite = fals
       const src = card ? await card.storeImage(read.src) : read.src;
       await loadSource(src);
       const target = targetId ?? uploadTarget.current;
+      if (target === "bg") {
+        // A picture behind everything that fills the whole card (replaces an earlier background picture).
+        const pic: ImageEl = { id: `bgpic-${newId()}`, type: "image", src, x: 0, y: 0, w: 1, h: 1, fit: "cover", mask: "none", name: "Background picture" };
+        set((d) => ({ ...d, els: [pic, ...d.els.filter((e) => !e.id.startsWith("bgpic"))] }));
+        toast("success", t("Background picture placed."));
+        return;
+      }
       const old = target && target !== "new" ? doc.els.find((e): e is ImageEl => e.id === target && e.type === "image") : undefined;
       if (old) upd(old.id, { src, ...placePhoto(doc, old, cutout) });
       else add({ id: newId(), type: "image", src, x: 0.3, y: 0.3, w: 0.4, h: 0.4, fit: cutout ? "contain" : "cover", mask: cutout ? "none" : "rounded", radius: 36, shadow: true, name: "Picture" });
@@ -578,7 +593,7 @@ export default function Editor({ templateId = "", photo, onBack, favorite = fals
         {!card && <IconBtn title={t(favorite ? "Remove from favorites" : "Add to favorites")} on={favorite} onClick={() => onToggleFavorite?.()}><Heart className={cx("h-4 w-4", favorite && "fill-current")} /></IconBtn>}
         <IconBtn title={t("Undo")} onClick={undo} disabled={!canUndo}><Undo2 className="h-4 w-4" /></IconBtn>
         <IconBtn title={t("Redo")} onClick={redo} disabled={!canRedo}><Redo2 className="h-4 w-4" /></IconBtn>
-        <Button size="sm" variant="secondary" icon={<RotateCcw className="h-4 w-4" />} onClick={startOver} title={t("Reset to the original template")} data-testid="reset">
+        <Button size="sm" variant="secondary" icon={<RotateCcw className="h-4 w-4" />} onClick={startOver} title={t(card ? "Reset to the original AI design" : "Reset to the original template")} data-testid="reset">
           <span className="hidden sm:inline">{t("Original")}</span>
         </Button>
       </div>
@@ -682,6 +697,10 @@ export default function Editor({ templateId = "", photo, onBack, favorite = fals
               {!sel && (
                 <Section title={t("Background")}>
                   <FillInput label={t("Background color")} value={doc.bg} onChange={(f) => set((d) => ({ ...d, bg: f }), { merge: "bg" })} />
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" variant="secondary" icon={<ImagePlus className="h-4 w-4" />} loading={busy === "upload"} onClick={() => pickFile("bg")} data-testid="bg-picture">{t(bgPicture ? "Replace background picture" : "Use a picture as background")}</Button>
+                    {bgPicture && <Button size="sm" variant="ghost" icon={<Trash2 className="h-4 w-4" />} onClick={() => set((d) => ({ ...d, els: d.els.filter((e) => !e.id.startsWith("bgpic")) }))} data-testid="bg-picture-remove">{t("Remove background picture")}</Button>}
+                  </div>
                   <p className="text-[11px] muted">{t("Click any element on the design to edit it.")}</p>
                 </Section>
               )}

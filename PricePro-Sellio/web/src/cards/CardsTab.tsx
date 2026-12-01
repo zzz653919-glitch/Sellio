@@ -404,7 +404,7 @@ function AiPictureEdit({ el, apply }: { el: ImageEl; apply: (src: string) => Pro
   );
 }
 
-function CardEditor({ id, onBack }: { id: string; onBack: () => void }) {
+function CardEditor({ id, onBack, onOpen }: { id: string; onBack: () => void; onOpen?: (id: string) => void }) {
   const { t } = useI18n();
   const toast = useToast();
   const qc = useQueryClient();
@@ -417,6 +417,7 @@ function CardEditor({ id, onBack }: { id: string; onBack: () => void }) {
   const [ver, setVer] = useState(0);
   const [switching, setSwitching] = useState<LayoutKey | null>(null);
   const [confirmLayout, setConfirmLayout] = useState<LayoutKey | null>(null);
+  const [versioning, setVersioning] = useState(false);
   const flush = useCallback(async () => {
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
     const doc = pending.current;
@@ -471,12 +472,28 @@ function CardEditor({ id, onBack }: { id: string; onBack: () => void }) {
       toast("success", t("Design changed"));
     } catch (e) { toast("error", errorMessage(e)); } finally { setSwitching(null); }
   };
+  /** Save the current state, then continue editing a copy (the earlier version stays in the set). */
+  const saveVersion = async () => {
+    setVersioning(true);
+    try {
+      await flush();
+      const r = await post<{ card: Full }>(`/cards/${id}/duplicate`);
+      qc.invalidateQueries({ queryKey: ["cards"] });
+      qc.invalidateQueries({ queryKey: ["projects"] });
+      toast("success", t("A new version was made. You are editing it now; the earlier version is kept."));
+      onOpen?.(r.card.id);
+    } catch (e) { toast("error", errorMessage(e)); } finally { setVersioning(false); }
+  };
   if (q.isLoading) return <Card className="grid h-64 place-items-center"><Loader2 className="h-6 w-6 animate-spin text-brand-600" /></Card>;
   if (q.error || !c || !original) return <div className="space-y-3"><ErrorAlert error={q.error} /><Button variant="ghost" onClick={onBack}>{t("My cards")}</Button></div>;
   const mpLabel = t(opts.data?.marketplaces[c.marketplace]?.label ?? c.marketplace);
   const statusEl = (
-    <span className={cx("hidden items-center gap-1 text-xs sm:inline-flex", status === "error" ? "text-rose-600" : "muted")} data-testid="save-status" data-status={status}>
-      {status === "saving" ? <><Loader2 className="h-3.5 w-3.5 animate-spin" />{t("Saving…")}</> : status === "pending" ? t("Unsaved changes") : status === "error" ? t("Not saved") : <><Check className="h-3.5 w-3.5 text-emerald-600" />{t("Saved")}</>}
+    <span className="inline-flex items-center gap-2">
+      <span className={cx("hidden items-center gap-1 text-xs sm:inline-flex", status === "error" ? "text-rose-600" : "muted")} data-testid="save-status" data-status={status}>
+        {status === "saving" ? <><Loader2 className="h-3.5 w-3.5 animate-spin" />{t("Saving…")}</> : status === "pending" ? t("Unsaved changes") : status === "error" ? t("Not saved") : <><Check className="h-3.5 w-3.5 text-emerald-600" />{t("Saved")}</>}
+      </span>
+      {status !== "saved" && <Button size="sm" variant="secondary" onClick={() => void flush()} data-testid="save-now">{t("Save")}</Button>}
+      <Button size="sm" variant="secondary" icon={<Copy className="h-4 w-4" />} loading={versioning} onClick={() => void saveVersion()} title={t("Keep this card and continue on a copy")} data-testid="new-version">{t("New version")}</Button>
     </span>
   );
   return (
@@ -512,7 +529,7 @@ export default function CardsTab() {
   const [params, setParams] = useSearchParams();
   const go = (p: Record<string, string>) => { setParams({ tab: "cards", ...p }); window.scrollTo({ top: 0, behavior: "smooth" }); };
   const cardId = params.get("card"), group = params.get("group"), isNew = params.get("new") === "1";
-  if (cardId) return <CardEditor key={cardId} id={cardId} onBack={() => (group ? go({ group }) : go({}))} />;
+  if (cardId) return <CardEditor key={cardId} id={cardId} onBack={() => (group ? go({ group }) : go({}))} onOpen={(next) => go({ ...(group ? { group } : {}), card: next })} />;
   if (isNew) return <CreateCard key={`${params.get("from") ?? ""}:${params.get("regen") ?? ""}`} from={params.get("from")} regen={params.get("regen") === "1"} onDone={(g) => go({ group: g })} onCancel={() => go({})} />;
   if (group) return <GroupView groupId={group} open={(id) => go({ group, card: id })} onBack={() => go({})} onNew={() => go({ new: "1" })} onReuse={(regen) => go({ new: "1", from: group, ...(regen ? { regen: "1" } : {}) })} />;
   return <CardList onNew={() => go({ new: "1" })} openGroup={(g) => go({ group: g })} />;

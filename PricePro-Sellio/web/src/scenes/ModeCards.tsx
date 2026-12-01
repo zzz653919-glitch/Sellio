@@ -115,10 +115,9 @@ export function ModeCards({ value, onChange, busy, compact }: { value: StudioMod
   );
 }
 
-/** Marketplace platform and its image rules; the virtual try-on switch. */
-export function ModeOptions({ mode, platform, onPlatform, tryon, onTryon, platforms, showTryon }: {
-  mode: StudioMode; platform: string; onPlatform: (p: string) => void; tryon: "auto" | "off"; onTryon: (v: "auto" | "off") => void;
-  platforms: Record<string, MarketSpec>; showTryon: boolean;
+/** Marketplace platform and its image rules; how the AI decides between a model and the product alone. */
+export function ModeOptions({ mode, platform, onPlatform, platforms, showTryon }: {
+  mode: StudioMode; platform: string; onPlatform: (p: string) => void; platforms: Record<string, MarketSpec>; showTryon: boolean;
 }) {
   const { t } = useI18n();
   const spec = platforms[platform];
@@ -137,17 +136,9 @@ export function ModeOptions({ mode, platform, onPlatform, tryon, onTryon, platfo
         </div>
       )}
       {showTryon && (
-        <div>
-          <p className="mb-1.5 text-sm font-semibold">{t("Virtual try-on")}</p>
-          <div className="flex gap-1.5" data-testid="mode-tryon">
-            {([["auto", "AI decides"], ["off", "Product only"]] as const).map(([v, label]) => (
-              <button key={v} type="button" aria-pressed={tryon === v} onClick={() => onTryon(v)} data-value={v}
-                className={cx("inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-semibold", tryon === v ? "border-brand-500 bg-brand-600 text-white" : "border-slate-200 hover:border-brand-300 dark:border-slate-700")}>
-                {v === "auto" && <Shirt className="h-3.5 w-3.5" />}{t(label)}
-              </button>
-            ))}
-          </div>
-          <p className="mt-1 text-[11px] muted">{t("Clothing, shoes, watches, glasses, jewellery, bags and hats are shown on a model when it suits the mode.")}</p>
+        <div className="flex gap-2 rounded-xl border border-amber-300/60 bg-amber-50 p-2.5 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100 sm:col-span-2" data-testid="ai-presentation-note">
+          <Shirt className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{t("The AI recognises the product type and chooses the most suitable presentation: on a model when needed, otherwise the product on its own.")}</span>
         </div>
       )}
     </div>

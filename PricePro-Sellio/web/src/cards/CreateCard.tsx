@@ -9,7 +9,7 @@ import { ArrowLeft, Check, ChevronDown, GalleryHorizontal, Loader2, Palette as P
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ErrorAlert } from "../components/shared";
 import { renewsText } from "../lib/limit";
-import { Button, Card, Field, Input, Select, cx, useToast } from "../components/ui";
+import { Button, Card, Field, Select, cx, useToast } from "../components/ui";
 import { errorMessage, get, post, upload } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useI18n } from "../lib/i18n";
@@ -26,6 +26,7 @@ import {
 import { ThemeFolder, ThemeGallery, themeLayouts } from "./ThemeGallery";
 import { SlideViewer } from "./SlideViewer";
 import { FONT_PAIRS, THEME_BY_KEY, THEMES, type ThemePreset } from "./themes";
+import { FontPicker } from "../components/FontPicker";
 
 const BG_OPTIONS: { key: BackgroundKey; label: string; swatch: string }[] = [
   { key: "auto", label: "Theme default", swatch: "conic-gradient(#f43f5e,#f59e0b,#10b981,#3b82f6,#a855f7,#f43f5e)" },
@@ -148,7 +149,7 @@ export function CreateCard({ onDone, onCancel, from, regen, preset, backLabel }:
       else fd.append("file", file);
       const r = await upload<{ upload: { id: string } }>("/studio/uploads", fd);
       setPhoto({ ...state, uploadId: r.upload.id, busy: false });
-      if (!f.name) setF((x) => ({ ...x, name: x.name || file.name.replace(/\.\w+$/, "").replace(/[-_]+/g, " ").slice(0, 120).replace(/^(img|dsc|photo|image)\s?\d+$/i, "") }));
+      // the product name is not taken from the file name: the AI recognises the product from the photo
     } catch (e) {
       setPhoto(null);
       setPhotoError(e instanceof Error && !("status" in e) ? new Error(t(e.message)) : e);
@@ -176,7 +177,7 @@ export function CreateCard({ onDone, onCancel, from, regen, preset, backLabel }:
   const live = useDebounced({ name: f.name.trim(), price: input.price, oldPrice: input.oldPrice, style: cfg.style, size, mp: f.marketplace }, 250);
   const previewPhoto: CardPhoto | null = photo ? { src: photo.preview, cutout: photo.cutout } : null;
   const sampleCopy: CardCopy = useMemo(() => ({ ...SAMPLE_COPY, title: live.name || t(SAMPLE_COPY.title), subtitle: t(SAMPLE_COPY.subtitle), badge: t("New"), benefits: SAMPLE_COPY.benefits.map((b) => ({ ...b, title: t(b.title), text: t(b.text) })), specs: SAMPLE_COPY.specs.map((s) => ({ label: t(s.label), value: t(s.value) })) }), [live.name, t]);
-  const sample = { copy: sampleCopy, input: { ...input, marketplace: live.mp, price: live.price ?? "199 000", oldPrice: live.oldPrice }, photo: previewPhoto, photos: { before: previewPhoto }, style: live.style };
+  const sample = { copy: sampleCopy, input: { ...input, marketplace: live.mp, price: live.price, oldPrice: live.oldPrice }, photo: previewPhoto, photos: { before: previewPhoto }, style: live.style };
   const shownLayout = previewLayout && cfg.layouts.includes(previewLayout) ? previewLayout : cfg.layouts[0] ?? "hero";
   const previewDoc = buildCard(shownLayout, sample, live.size);
   // With several preset photos every layout is made with each photo (the multi-angle showcase once).
@@ -184,7 +185,8 @@ export function CreateCard({ onDone, onCancel, from, regen, preset, backLabel }:
     ? Math.min(24, cfg.layouts.reduce((n, l) => n + (l === "multiAngle" ? 1 : preset.photos.length), 0))
     : cfg.layouts.length;
 
-  const ready = Boolean(photo?.uploadId && input.name.length >= 2 && cfg.layouts.length > 0 && user?.emailVerified && prefilled);
+  // Nothing to fill in: the AI recognises the product from the photo and writes the texts.
+  const ready = Boolean(photo?.uploadId && cfg.layouts.length > 0 && user?.emailVerified && prefilled);
   // "Generate with this design" from the gallery: once the theme is applied, start right away (or say what is missing)
   const [genWith, setGenWith] = useState<string | null>(null);
   const setStep = (key: string, p: Partial<Step>) => setSteps((s) => s?.map((x) => (x.key === key ? { ...x, ...p } : x)) ?? null);
@@ -203,8 +205,13 @@ export function CreateCard({ onDone, onCancel, from, regen, preset, backLabel }:
       { key: "save", label: t("Saving"), state: "wait" },
     ]);
     try {
-      const textsP = (textAi ? post<{ copy: CardCopy }>("/cards/copy", { ...input, uploadId: photo.uploadId }).then((r) => r.copy) : Promise.resolve(manualCopy(input)))
-        .catch((e) => { warnings.push(`${t("AI texts")}: ${errorMessage(e)}`); return manualCopy(input); })
+      // Without a name the photo's file name stands in only if the AI cannot write the texts.
+      const fallbackName = input.name || (photo.file?.name ?? "").replace(/\.[a-z0-9]+$/i, "").replace(/[-_]+/g, " ").trim().slice(0, 120) || t("Product");
+      const manual = () => ({ copy: manualCopy({ ...input, name: fallbackName }), name: fallbackName });
+      const textsP = (textAi
+        ? post<{ copy: CardCopy; productName?: string }>("/cards/copy", { ...input, uploadId: photo.uploadId }).then((r) => ({ copy: r.copy, name: input.name || r.productName || r.copy.title || fallbackName }))
+        : Promise.resolve(manual()))
+        .catch((e) => { warnings.push(`${t("AI texts")}: ${errorMessage(e)}`); return manual(); })
         .finally(() => setStep("texts", { state: "done" }));
       let aiPhotos: CardPhoto[] = [];
       let referenceStyle: string | null = null;
@@ -238,7 +245,8 @@ export function CreateCard({ onDone, onCancel, from, regen, preset, backLabel }:
           setStep("photos", { state: "warn", note: t("your photo is used") });
         }
       })() : Promise.resolve();
-      const [copy] = await Promise.all([textsP, photosP]);
+      const [{ copy, name }] = await Promise.all([textsP, photosP]);
+      const named: CardInput = { ...input, name };
       setStep("design", { state: "run" });
       const photos = preset ? preset.photos.map((x) => ({ src: x.src, cutout: false })) : aiPhotos.length ? aiPhotos : [original];
       const jobs: { layout: LayoutKey; photo: CardPhoto; extra: CardPhoto[] }[] = [];
@@ -247,14 +255,14 @@ export function CreateCard({ onDone, onCancel, from, regen, preset, backLabel }:
         else for (const ph of photos) jobs.push({ layout: l, photo: ph, extra: photos.filter((x) => x !== ph) });
       }
       const picked = jobs.slice(0, preset ? 24 : 12);
-      const docs = picked.map((j) => buildCard(j.layout, { copy, input, photo: j.photo, photos: { before: original, extra: j.extra }, style: cfg.style }, size));
+      const docs = picked.map((j) => buildCard(j.layout, { copy, input: named, photo: j.photo, photos: { before: original, extra: j.extra }, style: cfg.style }, size));
       const thumbs = await Promise.all(docs.map(thumbOf));
       setStep("design", { state: "done" }); setStep("save", { state: "run" });
       const config: GenConfig = { ...cfg, angle: "auto", variations: 1, size, referenceUploadId: null, referenceStyle };
       const all = docs.map((doc, i) => ({
-          name: `${input.name} · ${t(LAYOUT_LABEL[picked[i].layout])}${photos.length > 1 && picked[i].layout !== "multiAngle" ? ` ${photos.indexOf(picked[i].photo) + 1}` : ""}`,
+          name: `${name} · ${t(LAYOUT_LABEL[picked[i].layout])}${photos.length > 1 && picked[i].layout !== "multiAngle" ? ` ${photos.indexOf(picked[i].photo) + 1}` : ""}`,
           marketplace: f.marketplace, layout: picked[i].layout, photoUploadId: photo.uploadId,
-          input: { ...input, photoCutout: photo.cutout, config, aiPhotos, originalUploadId: photo.uploadId }, copy, doc, thumb: thumbs[i],
+          input: { ...named, photoCutout: photo.cutout, config, aiPhotos, originalUploadId: photo.uploadId }, copy, doc, thumb: thumbs[i],
         }));
       // Saved in parts of 8 (request size limit); every part joins the set the first one made.
       let r = await post<{ cards: Full[] }>("/cards", { cards: all.slice(0, 8) });
@@ -277,7 +285,7 @@ export function CreateCard({ onDone, onCancel, from, regen, preset, backLabel }:
     if (!genWith || cfg.style.theme !== genWith) return;
     setGenWith(null);
     if (ready && !busy) { void create(); return; }
-    toast("info", !photo ? t("Design chosen. Upload a product photo, then press Generate.") : input.name.length < 2 ? t("Design chosen. Enter the product name, then press Generate.") : t("Design chosen. Press Generate when you are ready."));
+    toast("info", !photo ? t("Design chosen. Upload a product photo, then press Generate.") : t("Design chosen. Press Generate when you are ready."));
     window.scrollTo({ top: 0, behavior: "smooth" });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [genWith, cfg.style.theme]);
@@ -338,23 +346,6 @@ export function CreateCard({ onDone, onCancel, from, regen, preset, backLabel }:
           </Section>
           )}
 
-          {/* 2. product */}
-          <Section n={2} title={t("About the product")}>
-            <Field label={t("Product name")}><Input value={f.name} maxLength={120} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder={t("e.g. Women's leather handbag")} data-testid="card-name" /></Field>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label={t("Characteristics")} hint={t("One per line, e.g. Material: leather")}>
-                <textarea className="input min-h-24" value={f.features} onChange={(e) => setF({ ...f, features: e.target.value })} placeholder={t("Material: genuine leather\nSize: 30 × 20 cm\nColour: black")} data-testid="card-features" />
-              </Field>
-              <Field label={t("Advantages")} hint={t("One per line")}>
-                <textarea className="input min-h-24" value={f.benefits} onChange={(e) => setF({ ...f, benefits: e.target.value })} placeholder={t("Lasts for years\nFits A4 documents\nGift box included")} data-testid="card-benefits" />
-              </Field>
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label={t("Price")}><Input value={f.price} maxLength={40} onChange={(e) => setF({ ...f, price: e.target.value })} placeholder="349 000 so'm" data-testid="card-price" /></Field>
-              <Field label={t("Old price (optional)")}><Input value={f.oldPrice} maxLength={40} onChange={(e) => setF({ ...f, oldPrice: e.target.value })} placeholder="420 000 so'm" /></Field>
-            </div>
-          </Section>
-
           {/* 3. platform */}
           {preset && (
             <Section title={t("Card layouts")}>
@@ -373,7 +364,7 @@ export function CreateCard({ onDone, onCancel, from, regen, preset, backLabel }:
               <p className="text-xs muted">{t("{n} cards will be made (at most 24).", { n: cardsCount })}</p>
             </Section>
           )}
-          <Section n={3} title={t("Marketplace or platform")} testId="platform-section">
+          <Section n={2} title={t("Marketplace or platform")} testId="platform-section">
             <div className="grid gap-3 sm:grid-cols-3">
               <Field label={t("Platform")}>
                 <Select value={f.marketplace} onChange={(e) => setF({ ...f, marketplace: e.target.value as MarketplaceKey })} data-testid="platform-select"
@@ -389,7 +380,7 @@ export function CreateCard({ onDone, onCancel, from, regen, preset, backLabel }:
           </Section>
 
           {/* 4. theme: every theme is a folder of five designs */}
-          <Section n={4} title={t("Design theme")} testId="theme-section" right={<Button size="sm" icon={<PaletteIcon className="h-4 w-4" />} onClick={() => setGallery(true)} data-testid="explore-designs">{t("Explore all designs")}</Button>}>
+          <Section n={3} title={t("Design theme")} testId="theme-section" right={<Button size="sm" icon={<PaletteIcon className="h-4 w-4" />} onClick={() => setGallery(true)} data-testid="explore-designs">{t("Explore all designs")}</Button>}>
             <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_220px] sm:items-end">
               <Field label={t("Theme")}>
                 <Select value={cfg.style.theme} onChange={(e) => applyTheme(THEME_BY_KEY[e.target.value as keyof typeof THEME_BY_KEY])} data-testid="theme-select"
@@ -403,7 +394,7 @@ export function CreateCard({ onDone, onCancel, from, regen, preset, backLabel }:
           </Section>
 
           {/* 5. background */}
-          <Section n={5} title={t("Background")} testId="layout-section">
+          <Section n={4} title={t("Background")} testId="layout-section">
             <div>
               <div className="flex flex-wrap gap-2" role="radiogroup" data-testid="background-picker">
                 {BG_OPTIONS.map((b) => (
@@ -422,7 +413,7 @@ export function CreateCard({ onDone, onCancel, from, regen, preset, backLabel }:
           {/* 7. customisation */}
           <Card className="p-5" data-testid="custom-section">
             <button type="button" onClick={() => setMore((v) => !v)} aria-expanded={more} className="flex w-full items-center justify-between">
-              <span className="font-semibold">6. {t("Colours and text")}</span><ChevronDown className={cx("h-4 w-4 transition", more && "rotate-180")} />
+              <span className="font-semibold">5. {t("Colours and text")}</span><ChevronDown className={cx("h-4 w-4 transition", more && "rotate-180")} />
             </button>
             {more && (
               <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -435,7 +426,15 @@ export function CreateCard({ onDone, onCancel, from, regen, preset, backLabel }:
                     </div>
                   )}
                 </div>
-                <Field label={t("Font style")}><Select value={cfg.style.font} onChange={(e) => setStyle({ font: e.target.value })} data-testid="font-select" options={Object.entries(FONT_PAIRS).map(([k, v]) => ({ value: k, label: v ? t(v.label) : t("Theme font") }))} /></Field>
+                <div className="space-y-1.5 sm:col-span-2">
+                  <p className="text-sm font-medium">{t("Font style")}</p>
+                  {/* every option is shown in its own typeface; the live preview uses the chosen one */}
+                  <FontPicker testId="font-picker" value={cfg.style.font} onChange={(v) => setStyle({ font: v })} sample={t("Product name")}
+                    options={Object.entries(FONT_PAIRS).map(([k, v]) => {
+                      const th = THEME_BY_KEY[cfg.style.theme] ?? THEMES[0];
+                      return v ? { value: k, label: t(v.label), head: v.head, body: v.body } : { value: k, label: t("Theme font"), head: th.fonts.head, body: th.fonts.body };
+                    })} />
+                </div>
                 <Field label={t("Text placement")}><Select value={cfg.style.textAlign} onChange={(e) => setStyle({ textAlign: e.target.value as StyleConfig["textAlign"] })} data-testid="text-select" options={[{ value: "auto", label: t("As in the design") }, { value: "left", label: t("Left") }, { value: "center", label: t("Centre") }, { value: "right", label: t("Right") }]} /></Field>
               </div>
             )}
@@ -493,7 +492,7 @@ export function CreateCard({ onDone, onCancel, from, regen, preset, backLabel }:
               </Button>
             )}
             <p className="text-center text-xs muted">
-              {!photo ? t("Upload a product photo to continue.") : input.name.length < 2 ? t("Enter the product name.") : !user?.emailVerified ? t("Verify your email to continue.") : busy ? t("You can follow every step here.") : opts.data?.textAi ? t("The AI writes the title, infographic, description and ad texts. Uses one AI text request.") : t("AI text writing is not connected on this server. Cards are made from the texts you typed.")}
+              {!photo ? t("Upload a product photo to continue.") : !user?.emailVerified ? t("Verify your email to continue.") : busy ? t("You can follow every step here.") : opts.data?.textAi ? t("The AI writes the title, infographic, description and ad texts. Uses one AI text request.") : t("AI text writing is not connected on this server. Cards are made without texts from the photo.")}
             </p>
           </Card>
           <p className="flex items-center justify-center gap-1 text-[11px] muted"><Sparkles className="h-3 w-3" />{t("Settings are saved with the cards in My Projects and can be reused.")}</p>

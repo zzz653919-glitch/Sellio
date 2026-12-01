@@ -124,7 +124,7 @@ function NewProject({ onCreated, kind, choice }: { onCreated: (id: string, limit
       </div>
       {(
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          {(tryon || choice.tryon === "auto") && <div><p className="mb-1.5 text-sm font-semibold">{t("Model (for wearable products)")}</p><Chips value={modelPref} onChange={setModelPref} options={MODEL_PREF} testId="tryon-model" /></div>}
+          {<div><p className="mb-1.5 text-sm font-semibold">{t("Model (for wearable products)")}</p><Chips value={modelPref} onChange={setModelPref} options={MODEL_PREF} testId="tryon-model" /></div>}
           <div><p className="mb-1.5 text-sm font-semibold">{t("Photos to make right away")}</p><Chips value={count} onChange={setCount} options={[...(tryon ? [] : [["0", "Show the idea first"]] as [string, string][]), ["1", "1"], ["2", "2"], ["4", "4"]]} testId="tryon-count" /></div>
           <p className="text-[11px] muted sm:col-span-2">{t("Children's products always get a child model. Each photo is one AI image of your plan; the analysis is one AI text request.")}</p>
         </div>
@@ -331,7 +331,7 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
 
   const [count, setCount] = useState(1);
   const [choice, setChoiceState] = useState<ModeChoice>(() => {
-    try { const v = JSON.parse(localStorage.getItem("pp_studio_mode") ?? "null"); if (v?.studioMode) return v; } catch { /* storage unavailable */ }
+    try { const v = JSON.parse(localStorage.getItem("pp_studio_mode") ?? "null"); if (v?.studioMode) return { ...v, tryon: "auto" }; } catch { /* storage unavailable */ }
     return { studioMode: "creative", platform: "uzum", tryon: "auto" };
   });
   const setChoice = (c: ModeChoice) => { setChoiceState(c); try { localStorage.setItem("pp_studio_mode", JSON.stringify(c)); } catch { /* ignore */ } };
@@ -453,8 +453,7 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
         <Card className="space-y-3 p-5" data-testid="mode-picker">
           <h3 className="font-semibold">{t("Image mode")}</h3>
           <ModeCards value={choice.studioMode} onChange={(m) => setChoice({ ...choice, studioMode: m })} />
-          <ModeOptions mode={choice.studioMode} platform={choice.platform} onPlatform={(v) => setChoice({ ...choice, platform: v })} tryon={choice.tryon} onTryon={(v) => setChoice({ ...choice, tryon: v })}
-            platforms={o?.platforms ?? {}} showTryon={!tryon} />
+          <ModeOptions mode={choice.studioMode} platform={choice.platform} onPlatform={(v) => setChoice({ ...choice, platform: v })} platforms={o?.platforms ?? {}} showTryon={!tryon} />
         </Card>
         <NewProject kind={kind} choice={choice} onCreated={(id, limit) => {
           qc.invalidateQueries({ queryKey: ["scene-projects"] }); qc.invalidateQueries({ queryKey: ["subscription"] }); go({ project: id });
@@ -544,8 +543,7 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
       <Card className="space-y-3 p-4" data-testid="mode-project">
         <h3 className="font-semibold">{t("Image mode")} <span className="text-xs font-normal muted">— {t("you can switch before generating")}</span></h3>
         <ModeCards compact value={studioMode} busy={setMode.isPending} onChange={(m) => setMode.mutate({ studioMode: m })} />
-        <ModeOptions mode={studioMode} platform={p.config.platform ?? "uzum"} onPlatform={(v) => setMode.mutate({ platform: v })} tryon={p.config.tryon ?? "auto"} onTryon={(v) => setMode.mutate({ tryon: v })}
-          platforms={o?.platforms ?? {}} showTryon={!tryon} />
+        <ModeOptions mode={studioMode} platform={p.config.platform ?? "uzum"} onPlatform={(v) => setMode.mutate({ platform: v })} platforms={o?.platforms ?? {}} showTryon={!tryon} />
       </Card>
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[420px_minmax(0,1fr)]">
         <div className="space-y-5">

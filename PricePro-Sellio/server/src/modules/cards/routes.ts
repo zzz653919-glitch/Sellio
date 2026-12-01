@@ -68,7 +68,8 @@ cardsRouter.get("/options", (_req, res) => {
 
 const lines = z.array(z.string().trim().min(1).max(160)).max(12).default([]);
 const inputSchema = z.object({
-  name: z.string().trim().min(2, "Enter the product name").max(120),
+  /** Optional: the AI recognises the product from the photo. */
+  name: z.string().trim().max(120).default(""),
   features: lines,
   benefits: lines,
   price: z.string().trim().max(40).optional(),
@@ -119,28 +120,38 @@ cardsRouter.post("/copy", requireVerified, serviceLimiter, async (req, res) => {
     const up = await getOwnedUpload(user.id, b.uploadId);
     images = [{ mime: up.mime, data: await readUpload(up) }];
   }
+  if (!images && b.name.length < 2) throw badRequest("Upload a product photo: the AI writes the texts from it.");
   const mp = MARKETPLACES[b.marketplace].label;
+  const given = Boolean(b.name || b.features.length || b.benefits.length);
   const raw = await completeJson<Record<string, unknown>>({
     system: `You write product cards for ${mp} sellers. Write every text in ${LANGUAGE_NAME[b.language]}.
-Rules: use only the facts the seller gives and what is clearly visible in the photo. Never invent specifications, materials, sizes, guarantees, certificates, awards, ratings, discounts or prices.
+First recognise the product in the photo: what it is, its type, colours, shape and the details you can clearly see.
+Rules — never break them:
+- Use only facts that are clearly visible in the photo${given ? " or given by the seller" : ""}. Never invent brand names, model numbers, prices, discounts, sizes, weights, capacities, technical specifications, certificates, guarantees, awards or ratings.
+- Name a material only when it is obvious from the photo (e.g. denim, knit, glass); otherwise leave it out.
+- Benefits must follow from what is visible (design, colour, cut, visible features, how it is used) — no claims that cannot be checked from the photo.
+- No price: do not mention prices or discounts.
 Card texts must be short: they are printed on the picture. Benefits are for an infographic: a 1–3 word title and a short line.
 For each benefit choose the most fitting icon from this list: ${CARD_ICONS.join(", ")}.
-"specs": only characteristics the seller gave (label + value). "badge": a 1–2 word label only if it follows from the facts (e.g. "New", "Handmade"), otherwise "".
-"marketplaceTitle": a search-friendly product title for ${mp} (type + brand/model + key property), max 120 characters.
-"description": a selling description for the product page, 3–5 short paragraphs, no emoji.
-Return JSON: {"title": "max 40 characters", "subtitle": "max 70 characters", "badge": "", "benefits": [{"title": "", "text": "", "icon": ""}] (3–5 items),
+"productName": a short, natural product name for the card (type + key visible property, e.g. "Women's black leather handbag"), no invented brand.
+"specs": only characteristics that are certain from the photo${given ? " or given by the seller" : ""} (label + value), such as type, colour, style; leave out anything uncertain. "badge": a 1–2 word label only if it follows from the facts (e.g. "New"), otherwise "".
+"marketplaceTitle": a search-friendly product title for ${mp} (type + key properties), max 120 characters, no invented brand.
+"description": a selling description for the product page, 3–5 short paragraphs, no emoji, only supported facts.
+Return JSON: {"productName": "", "title": "max 40 characters", "subtitle": "max 70 characters", "badge": "", "benefits": [{"title": "", "text": "", "icon": ""}] (3–5 items),
 "specs": [{"label": "", "value": ""}], "marketplaceTitle": "", "description": "", "bullets": [5 short selling points], "adTexts": [3 short ad texts for social media], "keywords": [up to 10 search keywords]}`,
+    prefer: "openai",
     messages: [{
       role: "user",
-      content: JSON.stringify({ product: b.name, features: b.features, benefits: b.benefits, price: b.price, oldPrice: b.oldPrice }),
+      content: given ? JSON.stringify({ product: b.name || undefined, features: b.features, benefits: b.benefits }) : "Recognise the product in the photo and write the card texts.",
       images,
     }],
     maxTokens: 3000,
   });
-  const copy = cleanCardCopy(raw, b);
+  const productName = (typeof raw.productName === "string" ? raw.productName.replace(/\s+/g, " ").trim().slice(0, 120) : "") || b.name;
+  const copy = cleanCardCopy(raw, { ...b, name: b.name || productName });
   if (!copy.benefits.length && !copy.description) throw badRequest("The AI service returned no usable text. Try again.");
   await recordAiRequest(user.id, "card");
-  res.json({ copy });
+  res.json({ copy, productName: productName || copy.title });
 });
 
 // ---------- saved cards ----------

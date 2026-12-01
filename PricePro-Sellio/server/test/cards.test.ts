@@ -73,7 +73,14 @@ test("card texts: the AI writes them from the seller's facts and the photo; limi
   // someone else's photo cannot be used
   const other = await newUser();
   assert.equal((await other.client.post("/api/cards/copy", { ...body, uploadId: id })).status, 404);
-  // validation
+  // only the photo: the AI recognises the product and names it; no price or invented facts are asked for
+  const po = await client.post("/api/cards/copy", { uploadId: id, marketplace: "uzum", language: "uz" });
+  assert.equal(po.status, 200, JSON.stringify(po.data));
+  assert.equal(po.data.productName, "Charm sumka");
+  assert.match(sent, /Recognise the product in the photo/);
+  assert.match(sent, /No price/);
+  assert.match(sent, /never invent|Never invent brand names/i);
+  // validation: without a photo a name is needed
   assert.equal((await client.post("/api/cards/copy", { ...body, name: "" })).status, 400);
   assert.equal((await client.post("/api/cards/copy", { ...body, marketplace: "ebay-xyz" })).status, 400);
   disableAi();

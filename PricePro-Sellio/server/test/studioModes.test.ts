@@ -17,8 +17,8 @@ const JACKET = {
   tryon: { wearable: true, slot: "outerwear", placement: "worn zipped over a plain top", outfit: "dark jeans and ankle boots", reason: "" },
 };
 const MUG = { ...JACKET, productName: "Ceramic mug", category: "Kitchen", productType: "mug", tryon: { wearable: false, slot: "other", placement: "", outfit: "", reason: "A mug is not worn." } };
-const concept = (title: string, family: string) => ({
-  title, summary: `${title} idea`, why: "fits", environment: `${title} set`, atmosphere: "calm", accessories: [], model: { use: false, age: "none" },
+const concept = (title: string, family: string, person = false) => ({
+  title, summary: `${title} idea`, why: "fits", environment: `${title} set`, atmosphere: "calm", accessories: [], model: person ? { use: true, age: "adult", description: "a model" } : { use: false, age: "none" },
   lighting: "studio", camera: "eye level", composition: "centred", style: "studio", styleFamily: family, palette: "black and gold", effects: "", scenePrompt: `The product in the ${title} set.`,
 });
 
@@ -41,10 +41,11 @@ test("studio modes: Premium, Creative and Marketplace give different instruction
   setImageProviderForTests({ name: "test", model: "m", edit: async (r: { prompt: string; size: string }) => { calls.push(r); const [w, h] = r.size.split("x").map(Number); return makePng(w / 4, h / 4); } } as never);
   const systems: string[] = [];
   let product: Record<string, unknown> = JACKET;
+  let person = true; // the AI's own choice in the mock
   setLlmFetchForTests((async (_u: string, init: { body: string }) => {
     const body = JSON.parse(init.body);
     systems.push(String(body.messages[0].content) + "\n" + (body.messages[1].content as { type: string; text?: string }[]).find((x) => x.type === "text")!.text);
-    return openai({ product, concepts: [concept("Velvet Noir", "luxury")] });
+    return openai({ product, concepts: [concept("Velvet Noir", "luxury", person)] });
   }) as never);
   c.OPENAI_API_KEY = "o-key"; features.llm = true;
   try {
@@ -59,7 +60,7 @@ test("studio modes: Premium, Creative and Marketplace give different instruction
     assert.equal(pr.project.config.studioMode, "premium");
     assert.match(systems[0], /PREMIUM MODE/);
     assert.match(systems[0], /"tryon": \{"wearable"/, "the AI decides whether try-on is needed");
-    assert.match(systems[0], /VIRTUAL TRY-ON/);
+    assert.match(systems[0], /PRESENTATION: decide yourself/, "the AI decides how to present the product");
     const families = /Style families you may use now[^:]*: ([^.]+)\./.exec(systems[0])![1];
     assert.doesNotMatch(families, /futuristic|commercial|cozy|outdoor|lifestyle/);
     assert.equal(pr.project.config.concept.mode, "premium");
@@ -78,7 +79,13 @@ test("studio modes: Premium, Creative and Marketplace give different instruction
     await settle(client, pr.project.id);
     assert.match(calls.at(-1)!.prompt, /CREATIVE MODE — an original, unexpected/);
 
-    // try-on can be turned off: the jacket alone
+    // the AI may also decide to show the jacket on its own: then no try-on rules
+    person = false;
+    await client.post(`/api/scenes/projects/${pr.project.id}/generate`, { count: 1 });
+    await settle(client, pr.project.id);
+    assert.doesNotMatch(calls.at(-1)!.prompt, /VIRTUAL TRY-ON/);
+    person = true;
+    // try-on can still be turned off through the API: the jacket alone
     await client.patch(`/api/scenes/projects/${pr.project.id}`, { tryon: "off" });
     await client.post(`/api/scenes/projects/${pr.project.id}/generate`, { count: 1 });
     await settle(client, pr.project.id);
