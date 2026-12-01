@@ -237,7 +237,10 @@ const PRESENT_RULES = `
 PRESENTATION: decide yourself, for each concept, how THIS product is shown best: worn or carried by a suitable person, the product alone, in a lifestyle setting, or another fitting advertising scene. Base it on the actual product: clothing is usually best worn; shoes, bags, watches, glasses and jewellery may be worn or shown as a product scene, whichever suits this item; perfume gets a premium product scene; electronics a fitting technology setting; furniture a realistic interior; food an appetising scene. When a person wears or carries it, it is exactly this product where it belongs ("tryon.placement"), and the rest of the outfit never competes with it ("tryon.outfit"). Set "tryon.onModel" to whether a person shows this product best.`;
 
 /** Marketplace mode: the AI designs listing images within the platform's rules (no fixed template). */
-function marketRules(spec: MarketSpec) {
+function marketRules(spec: MarketSpec, withMain = true) {
+  if (!withMain) return `
+MARKETPLACE MODE for ${spec.label}: design images that sell this product in a ${spec.label} listing, deciding everything yourself from the actual product. Platform rules for every image: format ${spec.ratio}; the product fills about ${spec.fill}% of the frame, fully visible, sharp, true to its real colours and proportions; no watermarks, borders, price tags or text drawn in the image (the headline in "typography" is added later as editable text, so leave calm space for it where you place it).
+The listing already has its MAIN image on a plain background, so do NOT design another plain or empty background: every concept is another selling image ("listingRole": "lifestyle", "detail" or "feature") with its own designed environment, background colour palette, light, camera angle, composition and decorative elements chosen for THIS product; each clearly different from the others and from the earlier concepts, the product always the clear, fully visible hero.`;
   return `
 MARKETPLACE MODE for ${spec.label}: design images that sell this product in a ${spec.label} listing, deciding everything yourself from the actual product. Platform rules for every image: format ${spec.ratio}; the product fills about ${spec.fill}% of the frame, fully visible, sharp, true to its real colours and proportions; no watermarks, borders, price tags or text drawn in the image (the headline in "typography" is added later as editable text, so leave calm space for it where you place it).
 The FIRST concept is the MAIN listing image ("listingRole": "main"): a clean ${colourName(spec.background)} (${spec.background}) background, ${spec.shadow === "soft" ? "a soft natural shadow" : "no shadow"}, the product ${spec.modelPhotos ? "alone or worn by a model if that shows it best" : "alone (no models on this platform)"}, nothing else in the frame.
@@ -275,6 +278,8 @@ export async function direct(userId: string, uploadId: string, opts: {
   studioMode?: StudioMode;
   /** Marketplace mode: the platform's image rules. */
   market?: MarketSpec;
+  /** Marketplace mode: whether the first concept is the main (plain background) image; false when the project already has one. */
+  withMain?: boolean;
   /** "always": virtual try-on project; "auto": wearable products are shown worn; "off": no try-on. */
   tryonMode?: "always" | "auto" | "off";
 }): Promise<Stored> {
@@ -292,7 +297,7 @@ export async function direct(userId: string, uploadId: string, opts: {
   let productJson = lang === "en" ? PRODUCT_JSON : PRODUCT_JSON.replace(/}$/, `, "local": {${productLocal}} (these texts in ${langName}, for the seller)}`);
   // The try-on assessment is always made: every mode decides whether the product is shown worn.
   productJson = productJson.replace(/}$/, `, "tryon": ${TRYON_JSON.replace("LOCAL", lang === "en" ? "" : `, "local": {"placement": "", "reason": ""} (in ${langName})`)}}`);
-  const system = `${DIRECTOR_SYSTEM}${studioMode !== "marketplace" ? MODE_RULES[studioMode] : marketRules(opts.market ?? marketSpec(undefined))}${tryonMode === "always" ? TRYON_RULES : tryonMode === "auto" ? PRESENT_RULES : ""}
+  const system = `${DIRECTOR_SYSTEM}${studioMode !== "marketplace" ? MODE_RULES[studioMode] : marketRules(opts.market ?? marketSpec(undefined), opts.withMain !== false)}${tryonMode === "always" ? TRYON_RULES : tryonMode === "auto" ? PRESENT_RULES : ""}
 The SELLER language for "typography.headline" is ${langName}.
 Return JSON only, in English: {${needProduct ? `${productJson},\n` : ""}"concepts": [${opts.count} × ${CONCEPT_JSON}]}`
     + (lang === "en" ? "" : `\nIn every concept also add "local": {${conceptLocal}} written in ${LANGUAGE_NAME[lang] ?? "English"} for the seller ("model": the person decision in one short phrase, "photography": light, camera and style in one short phrase).`);
@@ -317,6 +322,8 @@ Return JSON only, in English: {${needProduct ? `${productJson},\n` : ""}"concept
     .slice(0, opts.count)
     .map((c) => cleanConcept(c, product, opts.instructions))
     .map((c) => ({ ...c, mode: studioMode }))
+    // Marketplace: at most one main image — the first concept, and only when one is wanted.
+    .map((c, i) => (studioMode === "marketplace" && c.listingRole === "main" && (opts.withMain === false || i > 0) ? { ...c, listingRole: "lifestyle" as const } : c))
     // Try-on projects always show the product worn; otherwise the AI's own choice is kept (and a person wearing
     // a wearable product gets the try-on rules: the model choice, a child for children's products).
     .map((c) => ((tryonMode === "always" ? product.tryon?.wearable !== false : tryonMode === "auto" && product.tryon?.wearable === true && c.model.use) ? wornBy(c, product, opts.modelPref) : c))
@@ -422,12 +429,27 @@ const matches = (c: Concept | null | undefined, cfg: Config, wanted: string): c 
  * Stage 1 for every mode: the AI (vision) analyses the product and designs the concepts — for Marketplace mode
  * within the chosen platform's image rules.
  */
-async function design(userId: string, uploadId: string, kind: Kind, cfg: Config, opts: { product?: Product | null; previous?: Product | null; count: number; avoid: string[] }): Promise<Stored> {
+/** Whether the project already has a main (plain background) marketplace image for this platform that did not fail. */
+async function hasMainImage(projectId: string, platform: string | undefined) {
+  return Boolean(await get(
+    `SELECT 1 FROM scene_items i LEFT JOIN generations g ON g.id = i.generation_id
+     WHERE i.project_id = ? AND json_extract(i.config_json, '$.concept.listingRole') = 'main'
+       AND COALESCE(json_extract(i.config_json, '$.concept.platform'), 'uzum') = ? AND COALESCE(g.status, 'failed') <> 'failed'`,
+    projectId, platform ?? "uzum"));
+}
+
+async function design(userId: string, uploadId: string, kind: Kind, cfg: Config, opts: {
+  product?: Product | null; previous?: Product | null; count: number; avoid: string[];
+  /** The project: in Marketplace mode a second main image is not designed when it already has one. */
+  projectId?: string; withMain?: boolean;
+}): Promise<Stored> {
   const studioMode = cfg.studioMode ?? "creative";
   const instructions = cfg.mode === "custom" ? cfg.instructions : "";
+  const market = studioMode === "marketplace";
+  const withMain = market && opts.withMain !== false && !(opts.projectId && await hasMainImage(opts.projectId, cfg.platform));
   const r = await direct(userId, uploadId, {
     ...opts, instructions, kind, modelPref: cfg.modelPref, studioMode, tryonMode: tryonModeOf(kind, cfg),
-    ...(studioMode === "marketplace" ? { market: marketSpec(cfg.platform) } : {}),
+    ...(market ? { market: marketSpec(cfg.platform), withMain } : {}),
   });
   return studioMode === "marketplace" ? { ...r, concepts: r.concepts.map((c) => ({ ...c, platform: cfg.platform ?? "uzum" })) } : r;
 }
@@ -600,7 +622,7 @@ scenesRouter.post("/projects/:id/analyze", requireVerified, serviceLimiter, asyn
   const p = await ownedProject(user.id, param(req, "id"));
   const cfg = configOf(p);
   try {
-    const r = await design(user.id, p.upload_id, p.kind, cfg, { count: 1, avoid: avoidOf(p) });
+    const r = await design(user.id, p.upload_id, p.kind, cfg, { count: 1, avoid: avoidOf(p), projectId: p.id });
     await saveDirection(user.id, p, r, { setCurrent: true, rename: !stored(p) });
   } catch (err) { await keepError(p, err); }
   res.json({ project: await serializeProject(user.id, await ownedProject(user.id, p.id)) });
@@ -617,7 +639,7 @@ scenesRouter.post("/projects/:id/concepts", requireVerified, serviceLimiter, asy
   const mode = b.mode ?? cfg.mode, instructions = b.instructions ?? cfg.instructions;
   await run("UPDATE scene_projects SET config_json = ? WHERE id = ?", JSON.stringify({ ...cfg, mode, instructions }), p.id);
   const fresh = await ownedProject(user.id, p.id);
-  const r = await design(user.id, p.upload_id, p.kind, { ...cfg, mode, instructions }, { product: s.product, count: b.count, avoid: avoidOf(p) });
+  const r = await design(user.id, p.upload_id, p.kind, { ...cfg, mode, instructions }, { product: s.product, count: b.count, avoid: avoidOf(p), projectId: p.id });
   await saveDirection(user.id, fresh, r, { setCurrent: true });
   res.json({ project: await serializeProject(user.id, await ownedProject(user.id, p.id)), concepts: r.concepts });
 });
@@ -635,7 +657,7 @@ scenesRouter.post("/projects/:id/photo", requireVerified, serviceLimiter, async 
   const fresh = await ownedProject(user.id, p.id);
   const cfg = configOf(fresh);
   try {
-    const r = await design(user.id, up.id, p.kind, cfg, { previous: stored(p)?.product ?? null, count: 1, avoid: avoidOf(p) });
+    const r = await design(user.id, up.id, p.kind, cfg, { previous: stored(p)?.product ?? null, count: 1, avoid: avoidOf(p), projectId: p.id });
     // A concept the seller edited by hand is kept as the current one.
     await saveDirection(user.id, fresh, r, { setCurrent: !cfg.concept?.edited });
   } catch (err) { await keepError(fresh, err); }
@@ -822,20 +844,22 @@ scenesRouter.post("/projects/:id/generate", requireVerified, serviceLimiter, asy
   const current = cfg.concept;
   const unused = matches(current, cfg, wanted)
     && !(await get("SELECT 1 FROM scene_items WHERE project_id = ? AND json_extract(config_json, '$.concept.id') = ?", p.id, current.id));
-  if (b.variety === "concepts") {
+  // Marketplace: every image is a new design (shots of one concept would repeat the same plain main image).
+  const variety = cfg.studioMode === "marketplace" ? "concepts" : b.variety;
+  if (variety === "concepts") {
     const need = b.count - (unused ? 1 : 0);
-    if (need > 0) designed = (await design(user.id, p.upload_id, p.kind, cfg, { product: s.product, count: need, avoid: avoidOf(p) })).concepts;
+    if (need > 0) designed = (await design(user.id, p.upload_id, p.kind, cfg, { product: s.product, count: need, avoid: avoidOf(p), projectId: p.id, withMain: !(unused && current?.listingRole === "main") })).concepts;
     concepts = [...(unused ? [current!] : []), ...Array.from({ length: need }, (_, i) => designed[i % designed.length])];
   } else {
     let c = cfg.concept;
     if (!matches(c, cfg, wanted)) {
-      designed = (await design(user.id, p.upload_id, p.kind, cfg, { product: s.product, count: 1, avoid: avoidOf(p) })).concepts;
+      designed = (await design(user.id, p.upload_id, p.kind, cfg, { product: s.product, count: 1, avoid: avoidOf(p), projectId: p.id })).concepts;
       c = designed[0];
     }
     concepts = Array.from({ length: b.count }, () => c!);
   }
   if (designed.length) { await saveDirection(user.id, p, { product: s.product, concepts: designed }, { setCurrent: true }); p = await ownedProject(user.id, p.id); }
-  const r = await startMany(user.id, p, s.product, concepts, cfg, b.variety === "concepts" ? null : undefined);
+  const r = await startMany(user.id, p, s.product, concepts, cfg, variety === "concepts" ? null : undefined);
   res.status(202).json({ items: await Promise.all(r.created.map((i) => serializeItem(user.id, i))), concepts: designed, limitMessage: r.limitMessage, limitResetsAt: r.limitResetsAt });
 });
 

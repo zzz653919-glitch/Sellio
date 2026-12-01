@@ -130,10 +130,14 @@ test("studio modes: Premium, Creative and Marketplace give different instruction
     assert.equal(main.size, "1024x1536");
     const dims = await get<{ width: number; height: number }>("SELECT width, height FROM uploads WHERE id = ?", s.items[0].resultUploadId);
     assert.ok(Math.abs(dims!.width / dims!.height - 3 / 4) < 0.01, `cut to 3:4 (${dims!.width}×${dims!.height})`);
-    // more photos: new plans from the AI (fresh looks)
-    await client.post(`/api/scenes/projects/${mk.id}/generate`, { count: 1 });
+    // more photos: new plans from the AI (fresh looks) — the project has its main image, so no second plain one
+    const more = (await client.post(`/api/scenes/projects/${mk.id}/generate`, { count: 2, variety: "shots" })).data;
     s = await settle(client, mk.id);
     assert.equal((await client.get("/api/subscription")).data.usage.metrics.ai.used, aiBefore + 2);
+    assert.match(systems.at(-1)!, /already has its MAIN image/);
+    assert.match(systems.at(-1)!, /Design 2 original/, "marketplace: every photo is a new design, even when shots were asked for");
+    assert.ok(more.concepts.every((x: { listingRole: string }) => x.listingRole !== "main"), "the AI's extra main is turned into a selling image");
+    assert.ok(calls.slice(-2).every((x) => !/perfectly even/.test(x.prompt)), "no more plain white images");
     // an unusable AI plan: an error, nothing generated and nothing counted
     broken = true;
     const usedImages = (await client.get("/api/subscription")).data.usage.metrics.requests.used;

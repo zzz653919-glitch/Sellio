@@ -377,7 +377,7 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
   const textRequest = market ? false : variety === "concepts" ? (redesign || currentUsed || count > 1) : redesign;
 
   const generate = useMutation({
-    mutationFn: () => post<{ items: Item[]; concepts: Concept[]; limitMessage: string | null; limitResetsAt: string | null }>(`/scenes/projects/${projectId}/generate`, { count, variety, ...(ctl ?? {}) }),
+    mutationFn: () => post<{ items: Item[]; concepts: Concept[]; limitMessage: string | null; limitResetsAt: string | null }>(`/scenes/projects/${projectId}/generate`, { count, variety: market ? "concepts" : variety, ...(ctl ?? {}) }),
     onSuccess: (r) => {
       setDirty(false); refresh();
       if (r.limitMessage) toast("error", `${t("Only {n} photos were started: the plan limit is used up.", { n: r.items.length })}${r.limitResetsAt ? ` ${renewsText(r.limitResetsAt, sub.data?.usage.timezone)}` : ""}`);
@@ -560,7 +560,7 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
                     className={cx("flex-1 rounded-lg border py-1.5 text-sm font-bold transition", count === n ? "border-brand-500 bg-brand-600 text-white" : "border-slate-200 hover:border-brand-300 dark:border-slate-700")}>{n}</button>
                 ))}
               </div>
-              {(
+              {!market && (
                 <div className="mt-2 grid grid-cols-2 gap-1.5" role="radiogroup" data-testid="scene-variety">
                   {([["concepts", "New look every time", "Each photo is a new campaign: style, setting, light, colours and pose"], ["shots", "Keep this concept", "More shots of the concept above"]] as const).map(([v, label, hint]) => (
                     <button key={v} type="button" role="radio" aria-checked={variety === v} onClick={() => setVariety(v)} data-variety={v}
