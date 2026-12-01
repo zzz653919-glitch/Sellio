@@ -4,7 +4,7 @@ import { ChevronDown, Download, ImagePlus, Loader2, PencilLine, RefreshCw, Slide
 import { lazy, Suspense, useEffect, useRef, useState, type DragEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ErrorAlert, FavoriteButton, IntegrationNotice, SaveProjectButton } from "../components/shared";
-import { Badge, Button, Card, ConfirmDialog, EmptyState, Field, Input, PageHeader, Select, Spinner, Tabs, cx, useToast } from "../components/ui";
+import { Alert, Badge, Button, Card, ConfirmDialog, EmptyState, Field, Input, PageHeader, Select, Spinner, Tabs, cx, useToast } from "../components/ui";
 import { del, errorMessage, get, post, upload } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { fmtBytes, timeAgo } from "../lib/format";
@@ -177,7 +177,12 @@ export default function Studio() {
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
   const currentId = params.get("generation");
-  const tab = params.get("tab") === "cards" ? "cards" : params.get("tab") === "angles" ? "angles" : params.get("tab") === "scene" ? "scene" : params.get("tab") === "tryon" ? "tryon" : "ads";
+  // Three sections: AI photo (Premium / Creative / Marketplace, try-on decided by the AI), product cards,
+  // multi-angle. The classic one-step advertisement and earlier try-on projects still open from links.
+  const raw = params.get("tab");
+  const classic = raw === "ads" || (!raw && Boolean(params.get("generation") || params.get("product")));
+  const tab = raw === "cards" ? "cards" : raw === "angles" ? "angles" : raw === "tryon" ? "tryon" : classic ? "ads" : "scene";
+  const top = tab === "cards" || tab === "angles" ? tab : "image";
 
   const onAds = tab === "ads";
   const options = useQuery({ queryKey: ["studio-options"], queryFn: () => get<StudioOptions>("/studio/options"), enabled: onAds });
@@ -268,8 +273,13 @@ export default function Studio() {
     <div>
       <PageHeader icon={<Sparkles className="h-6 w-6" />} title={t("AI Product Studio")} subtitle={t("Turn ordinary product photos into professional advertising images.")} />
       <div className="mb-6 overflow-x-auto" data-testid="studio-tabs">
-        <Tabs value={tab} onChange={(v) => setParams(v === "ads" ? {} : { tab: v })} tabs={[{ value: "ads", label: t("AI advertisement") }, { value: "cards", label: t("Product cards") }, { value: "scene", label: t("Smart scene") }, { value: "tryon", label: t("Virtual try-on") }, { value: "angles", label: t("Multi-angle") }]} />
+        <Tabs value={top} onChange={(v) => setParams(v === "image" ? {} : { tab: v })} tabs={[{ value: "image", label: t("AI photo") }, { value: "cards", label: t("Product cards") }, { value: "angles", label: t("Multi-angle") }]} />
       </div>
+      {(tab === "ads" || tab === "tryon") && (
+        <div className="mb-5" data-testid="studio-classic"><Alert tone="info" action={<Button size="sm" variant="secondary" onClick={() => setParams({})}>{t("Open AI photo")}</Button>}>
+          {t(tab === "ads" ? "Classic AI advertisement and its history. New photos are made in AI photo: choose Premium, Creative or Marketplace there." : "An earlier virtual try-on project. New try-on photos are made in AI photo: the AI puts wearable products on a model by itself.")}
+        </Alert></div>
+      )}
       {tab === "scene" || tab === "tryon" ? <Suspense fallback={<div className="grid place-items-center py-16"><Spinner /></div>}><ScenesTab key={tab} kind={tab === "tryon" ? "tryon" : "scene"} /></Suspense> : tab === "angles" ? <Suspense fallback={<div className="grid place-items-center py-16"><Spinner /></div>}><AnglesTab /></Suspense> : tab === "cards" ? <Suspense fallback={<div className="grid place-items-center py-16"><Spinner /></div>}><CardsTab /></Suspense> : (<>
       {opts && !opts.configured && <div className="mb-6"><IntegrationNotice service="imageGeneration" /></div>}
 

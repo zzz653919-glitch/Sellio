@@ -13,7 +13,7 @@ export type MarketSpec = { label: string; ratio: string; background: string; fil
 /** Illustrated previews of what each mode produces. */
 function PremiumArt() {
   return (
-    <svg viewBox="0 0 160 100" className="h-full w-full" aria-hidden>
+    <svg viewBox="0 0 160 100" preserveAspectRatio="xMidYMid slice" className="h-full w-full" aria-hidden>
       <defs>
         <linearGradient id="pm-bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#1b1814" /><stop offset="1" stopColor="#050505" /></linearGradient>
         <linearGradient id="pm-gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#f6e3a1" /><stop offset=".5" stopColor="#c99a3b" /><stop offset="1" stopColor="#8a6420" /></linearGradient>
@@ -35,7 +35,7 @@ function PremiumArt() {
 }
 function CreativeArt() {
   return (
-    <svg viewBox="0 0 160 100" className="h-full w-full" aria-hidden>
+    <svg viewBox="0 0 160 100" preserveAspectRatio="xMidYMid slice" className="h-full w-full" aria-hidden>
       <defs>
         <linearGradient id="cr-bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#7c3aed" /><stop offset=".55" stopColor="#ec4899" /><stop offset="1" stopColor="#f59e0b" /></linearGradient>
       </defs>
@@ -53,7 +53,7 @@ function CreativeArt() {
 }
 function MarketplaceArt() {
   return (
-    <svg viewBox="0 0 160 100" className="h-full w-full" aria-hidden>
+    <svg viewBox="0 0 160 100" preserveAspectRatio="xMidYMid slice" className="h-full w-full" aria-hidden>
       <rect width="160" height="100" fill="#ffffff" />
       <rect x="45" y="6" width="70" height="88" fill="#fff" stroke="#cbd5e1" strokeDasharray="3 2" />
       <path d="M45 6 h6 M45 6 v6 M115 6 h-6 M115 6 v6 M45 94 h6 M45 94 v-6 M115 94 h-6 M115 94 v-6" stroke="#0ea5e9" strokeWidth="1.2" />
@@ -98,7 +98,7 @@ export function ModeCards({ value, onChange, busy, compact }: { value: StudioMod
           <div key={m.key} data-mode={m.key} aria-checked={on} role="radio"
             className={cx("relative flex flex-col overflow-hidden rounded-2xl border-2 bg-gradient-to-br transition", m.tone, on ? "shadow-lg ring-2 ring-brand-500/40" : "border-transparent opacity-90 hover:opacity-100")}>
             {on && <span className="absolute right-2 top-2 z-10 inline-flex items-center gap-1 rounded-full bg-brand-600 px-2 py-0.5 text-[10px] font-bold text-white shadow" data-testid="mode-active"><CheckCircle2 className="h-3 w-3" />{t("Selected")}</span>}
-            {!compact && <div className="aspect-[16/10] w-full">{m.art}</div>}
+            {!compact && <div className="aspect-[16/7] w-full overflow-hidden [&>svg]:h-full [&>svg]:w-full [&>svg]:object-cover">{m.art}</div>}
             <div className="flex flex-1 flex-col gap-1.5 p-3">
               <p className="flex items-center gap-1.5 font-bold">{m.icon}{t(m.title)}</p>
               <p className="text-xs muted">{t(m.text)}</p>

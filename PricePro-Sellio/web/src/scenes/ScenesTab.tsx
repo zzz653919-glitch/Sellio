@@ -89,7 +89,8 @@ function NewProject({ onCreated, kind, choice }: { onCreated: (id: string, limit
   const { t } = useI18n();
   const tryon = kind === "tryon";
   const [modelPref, setModelPref] = useState<ModelPref>("auto");
-  const [count, setCount] = useState("2");
+  // photos made right away after the analysis ("0": show the concept first)
+  const [count, setCount] = useState(tryon ? "2" : "1");
   const ref = useRef<HTMLInputElement>(null);
   const send = useUploadPhoto();
   const [stage, setStage] = useState<"idle" | "upload" | "analyse">("idle");
@@ -104,7 +105,7 @@ function NewProject({ onCreated, kind, choice }: { onCreated: (id: string, limit
       const id = await send(file);
       setStage("analyse");
       const r = await post<{ project: Project; limitMessage: string | null; limitResetsAt: string | null }>("/scenes/projects",
-        tryon ? { uploadId: id, kind, modelPref, generate: Number(count), ...choice } : { uploadId: id, ...choice });
+        { uploadId: id, kind, modelPref, generate: Number(count), ...choice });
       onCreated(r.project.id, r.limitMessage ? { message: r.limitMessage, resetsAt: r.limitResetsAt } : undefined);
     } catch (e) { setError(e); } finally { setStage("idle"); if (ref.current) ref.current.value = ""; }
   };
@@ -121,10 +122,10 @@ function NewProject({ onCreated, kind, choice }: { onCreated: (id: string, limit
         <p className="max-w-md text-xs muted">{stage === "analyse" ? t(tryon ? "Then the photos start by themselves. This takes up to half a minute." : "It works out what the product is and invents an advertising concept for it. This takes up to half a minute.")
           : t(tryon ? "Clothing, shoes, watches, glasses, bags, jewellery, caps and hats. A clear photo of the whole product, without a person, works best." : "Any product: clothing, shoes, bags, perfume, electronics, furniture, food… A clear photo of the whole product works best.")}</p>
       </div>
-      {tryon && (
+      {(
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div><p className="mb-1.5 text-sm font-semibold">{t("Model")}</p><Chips value={modelPref} onChange={setModelPref} options={MODEL_PREF} testId="tryon-model" /></div>
-          <div><p className="mb-1.5 text-sm font-semibold">{t("Photos to make right away")}</p><Chips value={count} onChange={setCount} options={[["1", "1"], ["2", "2"], ["4", "4"]]} testId="tryon-count" /></div>
+          {(tryon || choice.tryon === "auto") && <div><p className="mb-1.5 text-sm font-semibold">{t("Model (for wearable products)")}</p><Chips value={modelPref} onChange={setModelPref} options={MODEL_PREF} testId="tryon-model" /></div>}
+          <div><p className="mb-1.5 text-sm font-semibold">{t("Photos to make right away")}</p><Chips value={count} onChange={setCount} options={[...(tryon ? [] : [["0", "Show the idea first"]] as [string, string][]), ["1", "1"], ["2", "2"], ["4", "4"]]} testId="tryon-count" /></div>
           <p className="text-[11px] muted sm:col-span-2">{t("Children's products always get a child model. Each photo is one AI image of your plan; the analysis is one AI text request.")}</p>
         </div>
       )}
@@ -133,7 +134,7 @@ function NewProject({ onCreated, kind, choice }: { onCreated: (id: string, limit
   );
 }
 
-function Intro({ kind }: { kind: Kind }) {
+function Intro({ kind, onClassic }: { kind: Kind; onClassic?: () => void }) {
   const { t } = useI18n();
   if (kind === "tryon") {
     const steps = ["Upload the product", "The AI recognises how it is worn", "It chooses a model, pose and scene", "The photos are made automatically", "Results and cards"];
@@ -148,20 +149,17 @@ function Intro({ kind }: { kind: Kind }) {
       </Card>
     );
   }
-  const steps = ["Upload the product", "The AI invents a concept", "Accept or give directions", "Generate", "Results and cards"];
   return (
-    <Card className="space-y-3 p-5">
-      <h2 className="flex items-center gap-2 text-lg font-bold"><Sparkles className="h-5 w-5 text-brand-600" />{t("AI Creative Director")}</h2>
-      <p className="text-sm muted">{t("Upload any product photo. The AI studies it like a creative director and photographer, invents an original advertising scene for this very product — setting, atmosphere, props, model or not, light and camera — explains the idea, and makes the photos.")}</p>
-      <ol className="flex flex-wrap gap-2 text-xs">
-        {steps.map((x, k) => <li key={x} className="flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 dark:bg-slate-800"><b className="text-brand-600">{k + 1}</b>{t(x)}</li>)}
-      </ol>
-      <p className="flex gap-1.5 text-xs muted"><ImagePlus className="mt-0.5 h-3.5 w-3.5 shrink-0" />{t("Only the scene is invented: the product keeps its shape, colours, logos and details. Parts the photo does not show cannot be reproduced exactly — check the results against the real product.")}</p>
+    <Card className="space-y-1.5 p-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="flex flex-1 items-center gap-2 text-lg font-bold"><Sparkles className="h-5 w-5 text-brand-600" />{t("AI photo")}</h2>
+        {onClassic && <button type="button" onClick={onClassic} className="text-xs font-semibold text-brand-600 hover:underline" data-testid="open-classic">{t("Classic AI advertisement and history →")}</button>}
+      </div>
+      <p className="text-sm muted">{t("One place for every AI product photo: choose Premium, Creative or Marketplace, upload the product — the AI recognises it, puts clothing, shoes and accessories on a model when it suits, designs the scene and makes the photos.")}</p>
     </Card>
   );
 }
 
-/** What the AI understood about the product. */
 function ProductCard({ p, onPhoto, onAnalyse, busy, onMain, onScene, sceneBusy }: { p: Project; onPhoto: (f: File) => void; onAnalyse: () => void; busy: boolean; onMain: (uploadId: string) => void; onScene?: () => void; sceneBusy?: boolean }) {
   const { t } = useI18n();
   const ref = useRef<HTMLInputElement>(null);
@@ -308,7 +306,7 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
   const sendPhoto = useUploadPhoto();
 
   const options = useQuery({ queryKey: ["scene-options"], queryFn: () => get<Options>("/scenes/options"), staleTime: 300_000 });
-  const projects = useQuery({ queryKey: ["scene-projects", kind], queryFn: () => get<{ items: Project[] }>(`/scenes/projects?kind=${kind}`).then((r) => r.items), enabled: !projectId });
+  const projects = useQuery({ queryKey: ["scene-projects", kind], queryFn: () => get<{ items: Project[] }>(`/scenes/projects?kind=${tryon ? "tryon" : "all"}`).then((r) => r.items), enabled: !projectId });
   const project = useQuery({
     queryKey: ["scene-project", projectId], enabled: Boolean(projectId),
     queryFn: () => get<{ project: Project }>(`/scenes/projects/${projectId}`).then((r) => r.project),
@@ -451,7 +449,7 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
   if (!projectId) {
     return (
       <div className="space-y-5" data-testid="scenes">
-        <Intro kind={kind} />
+        <Intro kind={kind} onClassic={tryon ? undefined : () => setParams({ tab: "ads" })} />
         <Card className="space-y-3 p-5" data-testid="mode-picker">
           <h3 className="font-semibold">{t("Image mode")}</h3>
           <ModeCards value={choice.studioMode} onChange={(m) => setChoice({ ...choice, studioMode: m })} />
@@ -467,7 +465,7 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
             <h3 className="font-semibold">{t(tryon ? "Previous try-on projects" : "Previous creative projects")}</h3>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
               {projects.data!.map((x) => (
-                <button key={x.id} type="button" onClick={() => go({ project: x.id })} className="overflow-hidden rounded-xl border border-slate-200 text-left transition hover:-translate-y-0.5 hover:shadow-md dark:border-slate-700" data-project={x.id}>
+                <button key={x.id} type="button" onClick={() => (x.kind === kind ? go({ project: x.id }) : setParams({ tab: x.kind === "tryon" ? "tryon" : "scene", project: x.id }))} className="overflow-hidden rounded-xl border border-slate-200 text-left transition hover:-translate-y-0.5 hover:shadow-md dark:border-slate-700" data-project={x.id}>
                   <img src={x.originalUrl} alt="" className="aspect-square w-full bg-slate-50 object-contain dark:bg-slate-800" loading="lazy" />
                   <div className="p-2">
                     <p className="truncate text-sm font-semibold">{x.product?.local?.productName || x.name}</p>

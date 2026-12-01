@@ -161,7 +161,9 @@ test("API: top 3 demand now — ranks the watchlist by current vs usual interest
       const inSeason = ["куртка", "обогреватель", "ёлка"].includes(q);
       const peak = inSeason ? nowM : ((nowM + 5) % 12) + 1;
       const boost = q === "куртка" ? 60 : q === "обогреватель" ? 45 : q === "ёлка" ? 30 : 40;
-      return weeks((m) => 30 + (near(m, [peak]) ? boost : 0));
+      // In the first days of a month the peak also covers the weeks just before, so "now" is in season.
+      const recentM = new Date(Date.now() - 14 * 86_400_000).getUTCMonth() + 1;
+      return weeks((m) => 30 + (near(m, inSeason ? [peak, recentM] : [peak]) ? boost : 0));
     },
     async interestByCountry() { return []; },
   });

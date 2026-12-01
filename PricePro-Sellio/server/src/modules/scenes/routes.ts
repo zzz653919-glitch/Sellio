@@ -502,8 +502,11 @@ scenesRouter.get("/options", (_req, res) => {
 
 scenesRouter.get("/projects", async (req, res) => {
   const user = currentUser(req);
-  const kind = req.query.kind === "tryon" ? "tryon" : "scene";
-  const rows = await all<ProjectRow>("SELECT * FROM scene_projects WHERE user_id = ? AND kind = ? ORDER BY updated_at DESC LIMIT 100", user.id, kind);
+  // "all": AI photo lists smart-scene and earlier try-on projects together
+  const kind = req.query.kind === "tryon" ? "tryon" : req.query.kind === "all" ? null : "scene";
+  const rows = kind
+    ? await all<ProjectRow>("SELECT * FROM scene_projects WHERE user_id = ? AND kind = ? ORDER BY updated_at DESC LIMIT 100", user.id, kind)
+    : await all<ProjectRow>("SELECT * FROM scene_projects WHERE user_id = ? ORDER BY updated_at DESC LIMIT 100", user.id);
   res.json({ items: await Promise.all(rows.map((p) => serializeProject(user.id, p, false))) });
 });
 
