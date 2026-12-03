@@ -1,6 +1,6 @@
 import {
   AlignCenter, AlignLeft, AlignRight, ArrowDown, ArrowLeft, ArrowUp, Bold, Copy, Download, Eye, Heart, ImagePlus, Italic, Layers, Plus,
-  Redo2, RotateCcw, Shapes, Square, Strikethrough, Trash2, Type, Undo2, Upload,
+  Redo2, RotateCcw, Settings2, Shapes, Square, Strikethrough, Trash2, Type, Undo2, Upload,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, Modal, Select, cx, useToast } from "../components/ui";
@@ -225,7 +225,7 @@ function Stage({ doc, selected, onSelect, set, commit, tick, onEditText, onRepla
             onPointerDown={(e) => start(e, sel, "move")}>
             {HANDLES.map((dir) => (
               <span key={dir} data-handle={dir} onPointerDown={(e) => start(e, sel, "resize", dir)}
-                className="absolute h-3.5 w-3.5 rounded-full border-2 border-[var(--v-sky)] bg-white shadow sm:h-3 sm:w-3"
+                className="absolute h-3.5 w-3.5 rounded-full border-2 border-[var(--v-sky)] bg-white shadow before:absolute before:-inset-3 before:rounded-full before:content-[''] sm:h-3 sm:w-3 sm:before:-inset-1.5"
                 style={{
                   left: dir.includes("w") ? -7 : dir.includes("e") ? "calc(100% - 7px)" : "calc(50% - 7px)",
                   top: dir.includes("n") ? -7 : dir.includes("s") ? "calc(100% - 7px)" : "calc(50% - 7px)",
@@ -445,6 +445,7 @@ export default function Editor({ templateId = "", photo, onBack, favorite = fals
   const [custom, setCustom] = useState({ w: String(doc.w), h: String(doc.h) });
   const [customOpen, setCustomOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const uploadTarget = useRef<string | "new" | "bg" | null>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const sel = doc.els.find((e) => e.id === selected) ?? null;
@@ -634,7 +635,12 @@ export default function Editor({ templateId = "", photo, onBack, favorite = fals
               onReplaceImage={(id) => { setSelected(id); const el = doc.els.find((e) => e.id === id); if (el?.type === "image" && parseIcon(el.src)) setTab("element"); else pickFile(id); }}
               onDropFile={(f, id) => void onFile(f, id ?? productImage?.id ?? "new")} />
           </div>
-          <div className="flex flex-wrap gap-2">
+          {sel && (
+            <Button size="sm" variant="secondary" className="w-full lg:hidden" icon={<Settings2 className="h-4 w-4" />} onClick={() => panelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })} data-testid="edit-selected-mobile">
+              {t("Edit the selected element")}
+            </Button>
+          )}
+          <div className="flex flex-wrap gap-2 [&>button]:flex-1 sm:[&>button]:flex-none">
             <Button icon={<Download className="h-4 w-4" />} loading={busy === "image/png"} onClick={() => void doExport("image/png")} data-testid="export-png">{t("Download PNG")}</Button>
             <Button variant="secondary" icon={<Download className="h-4 w-4" />} loading={busy === "image/jpeg"} onClick={() => void doExport("image/jpeg")} data-testid="export-jpg">{t("Download JPG")}</Button>
             <Button variant="secondary" icon={<Download className="h-4 w-4" />} loading={busy === "image/webp"} onClick={() => void doExport("image/webp")} data-testid="export-webp">{t("Download WEBP")}</Button>
@@ -644,7 +650,7 @@ export default function Editor({ templateId = "", photo, onBack, favorite = fals
         </div>
 
         {/* side panel */}
-        <div className="card min-w-0 p-3 sm:p-4 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">
+        <div ref={panelRef} className="card min-w-0 scroll-mt-20 p-3 sm:p-4 lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">
           <div className="seg mb-4 w-full overflow-x-auto text-xs [scrollbar-width:none] [&>button]:shrink-0 [&>button]:whitespace-nowrap" role="tablist">
             {tabs.map((x) => <button key={x.v} type="button" role="tab" aria-selected={tab === x.v} className={cx("seg-btn flex-1 justify-center", tab === x.v && "is-on")} onClick={() => setTab(x.v)}>{x.label}</button>)}
           </div>

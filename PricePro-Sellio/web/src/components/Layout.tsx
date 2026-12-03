@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  ArrowLeft, BarChart3, Bell, ChevronDown, ChevronRight, Radar, CreditCard, FolderKanban, Heart, LayoutDashboard, LifeBuoy, LineChart, LogOut, Menu, Moon, Settings,
+  ArrowLeft, BarChart3, Bell, ChevronDown, ChevronRight, ChevronsLeft, ChevronsRight, Radar, CreditCard, FolderKanban, Heart, LayoutDashboard, LifeBuoy, LineChart, LogOut, Menu, Moon, Settings,
   ShieldCheck, Sparkles, Sun, User as UserIcon, Wallet, X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -75,7 +75,7 @@ export function Avatar({ url, name, size = 36 }: { url: string | null; name: str
 
 type SubSummary = { plan: "free" | "pro" | "max"; usage: Usage; subscription: { currentPeriodEnd: string | null } | null };
 
-function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
+function Sidebar({ onNavigate, rail, onToggleRail }: { onNavigate?: () => void; rail?: boolean; onToggleRail?: () => void }) {
   const { t } = useI18n();
   const { user } = useAuth();
   const unread = useUnread();
@@ -85,29 +85,37 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const gen = sub.data?.usage.metrics.requests;
   const fc = HIDDEN.forecast ? null : sub.data?.usage.metrics.forecasts;
   return (
-    <div className="flex h-full flex-col px-3 pb-3 pt-4">
-      <Logo className="px-2 pb-3.5" />
-      <nav className="-mx-1 flex flex-1 flex-col gap-0.5 overflow-y-auto px-1" aria-label="Main">
+    <div className={cx("flex h-full flex-col pb-3 pt-4", rail ? "items-center px-2" : "px-3")}>
+      {rail ? <Link to="/" className="pb-3.5" aria-label="Vendora"><img src="/favicon.svg" alt="" className="h-8 w-8" /></Link> : <Logo className="px-2 pb-3.5" />}
+      <nav className={cx("-mx-1 flex flex-1 flex-col gap-0.5 overflow-y-auto px-1", rail && "w-full items-center")} aria-label="Main">
         {NAV_SECTIONS.map((sec) => (
-          <div key={sec.label} className="flex flex-col gap-0.5">
-            <p className="nav-cap">{t(sec.label)}</p>
+          <div key={sec.label} className={cx("flex flex-col gap-0.5", rail && "w-full items-center border-t border-[var(--v-line-soft)] pt-1.5 first:border-t-0 first:pt-0")}>
+            {!rail && <p className="nav-cap">{t(sec.label)}</p>}
             {sec.items.map(({ to, label, icon: Icon, end }) => (
-              <NavLink key={to} to={to} end={end} onClick={onNavigate} className={({ isActive }) => cx("nav-item", isActive && "is-active")}>
+              <NavLink key={to} to={to} end={end} onClick={onNavigate} title={rail ? t(label) : undefined} aria-label={rail ? t(label) : undefined}
+                className={({ isActive }) => cx("nav-item", rail && "relative h-11 w-11 justify-center !px-0", isActive && "is-active")}>
                 <Icon className="h-[19px] w-[19px] flex-none" />
-                <span className="truncate">{t(label)}</span>
-                {to === "/notifications" && unread > 0 && <span className="nav-badge">{unread > 99 ? "99+" : unread}</span>}
+                <span className={rail ? "sr-only" : "truncate"}>{t(label)}</span>
+                {to === "/notifications" && unread > 0 && <span className={cx("nav-badge", rail && "absolute -right-1 -top-1 !ml-0 scale-90")}>{unread > 99 ? "99+" : unread}</span>}
               </NavLink>
             ))}
           </div>
         ))}
         {user?.adminRole && (
-          <div className="flex flex-col gap-0.5">
-            <p className="nav-cap">{t("Admin")}</p>
-            <Link to="/admin" onClick={onNavigate} className="nav-item"><ShieldCheck className="h-[19px] w-[19px] text-[var(--v-sky)]" />{t("Admin panel")}</Link>
+          <div className={cx("flex flex-col gap-0.5", rail && "w-full items-center border-t border-[var(--v-line-soft)] pt-1.5")}>
+            {!rail && <p className="nav-cap">{t("Admin")}</p>}
+            <Link to="/admin" onClick={onNavigate} title={rail ? t("Admin panel") : undefined} aria-label={rail ? t("Admin panel") : undefined} className={cx("nav-item", rail && "h-11 w-11 justify-center !px-0")}>
+              <ShieldCheck className="h-[19px] w-[19px] text-[var(--v-sky)]" />{!rail && t("Admin panel")}
+            </Link>
           </div>
         )}
       </nav>
-      {user && gen && (
+      {onToggleRail && (
+        <button type="button" onClick={onToggleRail} className={cx("nav-item mt-2 hidden lg:flex", rail && "h-11 w-11 justify-center !px-0")} aria-label={t(rail ? "Expand menu" : "Collapse menu")} title={t(rail ? "Expand menu" : "Collapse menu")} data-testid="nav-rail-toggle">
+          {rail ? <ChevronsRight className="h-[19px] w-[19px]" /> : <><ChevronsLeft className="h-[19px] w-[19px]" /><span className="truncate">{t("Collapse menu")}</span></>}
+        </button>
+      )}
+      {user && gen && !rail && (
         <Link to="/subscription" onClick={onNavigate} className="mb-2.5 mt-3 block rounded-[14px] border border-[var(--v-line-soft)] bg-[var(--v-glass-2)] p-3.5 shadow-[inset_0_1px_0_var(--v-hi)]">
           {[{ m: gen, key: "img", label: gen.period === "hours" ? t("AI images ({h} h)", { h: gen.windowHours ?? 1 }) : t(gen.period === "day" ? "AI ad images today" : "AI ad images this month") },
             ...(fc ? [{ m: fc, key: "fc", label: fc.period === "hours" ? t("Forecasts ({h} h)", { h: fc.windowHours ?? 1 }) : t(fc.period === "day" ? "Forecasts today" : "Forecasts this month") }] : [])].map(({ m, key, label }) => ({ m, key, label, reset: key === "img" ? imageResetsAt(m) : m.remaining <= 0 ? m.resetsAt : null })).map(({ m, key, label, reset }) => (
@@ -120,7 +128,10 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           <div className="mt-2 flex justify-between text-[12.5px]"><span className="muted">{PLAN_NAME[user.plan]}</span><span className="font-semibold text-[var(--v-sky)]">{user.plan === "pro" ? t("Manage") : t("Upgrade")}</span></div>
         </Link>
       )}
-      {user && (
+      {user && rail && (
+        <Link to="/profile" className="mt-2 rounded-full" aria-label={t("Profile")} title={`${user.firstName} ${user.lastName}`}><Avatar url={user.avatarUrl} name={`${user.firstName} ${user.lastName}`} size={38} /></Link>
+      )}
+      {user && !rail && (
         <Link to="/profile" onClick={onNavigate} className="flex items-center gap-2.5 rounded-[14px] border border-transparent p-2 hover:border-[var(--v-line-soft)] hover:bg-[var(--v-glass-2)]">
           <Avatar url={user.avatarUrl} name={`${user.firstName} ${user.lastName}`} />
           <span className="min-w-0 flex-1"><b className="block truncate text-[13.5px] font-bold">{user.firstName} {user.lastName}</b><small className="block truncate text-xs muted">{PLAN_NAME[user.plan]} · {user.email}</small></span>
@@ -191,8 +202,28 @@ function UserMenu() {
   );
 }
 
+/** Laptop and desktop: the sidebar can collapse to an icon rail (remembered); it starts collapsed below 1280 px. */
+function useRail() {
+  const [rail, setRail] = useState(() => {
+    try { const v = localStorage.getItem("pp_nav_rail"); if (v === "1" || v === "0") return v === "1"; } catch { /* storage unavailable */ }
+    return typeof window !== "undefined" && window.innerWidth < 1280;
+  });
+  const toggle = () => setRail((r) => { try { localStorage.setItem("pp_nav_rail", r ? "0" : "1"); } catch { /* ignore */ } return !r; });
+  return [rail, toggle] as const;
+}
+
 export function AppLayout() {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [rail, toggleRail] = useRail();
+  // the phone menu: Escape closes it, and the page behind does not scroll while it is open
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setMobileOpen(false);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    window.addEventListener("keydown", onKey);
+    return () => { window.removeEventListener("keydown", onKey); document.body.style.overflow = prev; };
+  }, [mobileOpen]);
   const { resolved, setTheme } = useTheme();
   const { t } = useI18n();
   const unread = useUnread();
@@ -212,15 +243,16 @@ export function AppLayout() {
   const iconBtn = "relative grid h-10 w-10 place-items-center rounded-xl text-[var(--v-muted)] hover:bg-[var(--v-glass-2)] hover:text-[var(--v-text)]";
 
   return (
-    <div className="min-h-screen lg:grid lg:grid-cols-[248px_minmax(0,1fr)] lg:gap-4 lg:p-4">
-      <aside className="glass sticky top-4 z-30 hidden h-[calc(100vh-32px)] rounded-[22px] lg:block">
-        <Sidebar />
+    <div className={cx("min-h-screen lg:grid lg:gap-4 lg:p-4", rail ? "lg:grid-cols-[72px_minmax(0,1fr)]" : "lg:grid-cols-[248px_minmax(0,1fr)]")}>
+      <aside className="glass sticky top-4 z-30 hidden h-[calc(100vh-32px)] rounded-[22px] lg:block" data-rail={rail}>
+        <Sidebar rail={rail} onToggleRail={toggleRail} />
       </aside>
       <AnimatePresence>
         {mobileOpen && (
           <motion.div className="fixed inset-0 z-50 bg-[#030612]/55 backdrop-blur-sm lg:hidden" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setMobileOpen(false)}>
             <motion.aside initial={{ x: -300 }} animate={{ x: 0 }} exit={{ x: -300 }} transition={{ type: "spring", damping: 26, stiffness: 260 }}
-              className="absolute inset-y-3 left-3 w-[280px] rounded-[22px] border border-[var(--v-line)] bg-[var(--v-pop)] shadow-[var(--v-drop)] backdrop-blur-2xl" onClick={(e) => e.stopPropagation()}>
+              role="dialog" aria-modal="true" aria-label={t("Menu")}
+              className="absolute bottom-[calc(0.75rem+env(safe-area-inset-bottom))] left-3 top-[calc(0.75rem+env(safe-area-inset-top))] w-[min(280px,calc(100vw-24px))] overflow-hidden rounded-[22px] border border-[var(--v-line)] bg-[var(--v-pop)] shadow-[var(--v-drop)] backdrop-blur-2xl" onClick={(e) => e.stopPropagation()}>
               <button className="absolute right-3 top-3 z-10 rounded-lg p-2" onClick={() => setMobileOpen(false)} aria-label={t("Close menu")}><X className="h-5 w-5" /></button>
               <Sidebar onNavigate={() => setMobileOpen(false)} />
             </motion.aside>

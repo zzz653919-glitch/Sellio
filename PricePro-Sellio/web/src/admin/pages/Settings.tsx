@@ -120,8 +120,8 @@ function PlatformSettings() {
               {Object.keys(defaults).map((k) => {
                 const v = specOf(k);
                 return (
-                  <div key={k} className="grid grid-cols-2 items-end gap-2 rounded-lg bg-slate-50 p-2 text-xs sm:grid-cols-6 dark:bg-slate-800/50" data-platform={k}>
-                    <p className="col-span-2 font-semibold sm:col-span-1">{t(v.label)}<span className="block font-normal muted">{v.size}</span></p>
+                  <div key={k} className="grid grid-cols-1 items-end gap-2 rounded-lg bg-slate-50 p-2 text-xs min-[400px]:grid-cols-2 md:grid-cols-3 xl:grid-cols-6 dark:bg-slate-800/50" data-platform={k}>
+                    <p className="font-semibold min-[400px]:col-span-2 md:col-span-3 xl:col-span-1">{t(v.label)}<span className="block font-normal muted">{v.size}</span></p>
                     <label className="space-y-0.5"><span className="muted">{t("Ratio")}</span>
                       <Select value={v.ratio} onChange={(e) => spec(k, { ratio: e.target.value as Spec["ratio"] })} options={["1:1", "3:4", "4:5", "2:3"].map((r) => ({ value: r, label: r }))} /></label>
                     <label className="space-y-0.5"><span className="muted">{t("Background")}</span>

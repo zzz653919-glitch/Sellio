@@ -42,7 +42,7 @@ const RATIOS = { "1:1": "square", "2:3": "portrait", "3:2": "landscape" } as con
 const COUNTS = [1, 2, 4] as const;
 /** Optional directions the seller can add with one click (Custom mode); free text is allowed too. */
 const SUGGESTIONS = ["Make it more luxurious", "Use a natural outdoor environment", "Create a winter atmosphere", "Use a human model", "No human model", "Make the background minimal", "Make it bright and playful", "Make it cinematic and dramatic"];
-const PRODUCT_LOCAL = ["productName", "category", "style", "intendedUse", "notVisible"] as const;
+const PRODUCT_LOCAL = ["productName", "category", "productType", "colors", "style", "intendedUse", "notVisible"] as const;
 const CONCEPT_LOCAL = ["title", "summary", "why", "environment", "accessories", "model", "photography"] as const;
 
 export type Product = {
@@ -330,13 +330,14 @@ CREATIVE MODE: act as an independent creative director. Invent unique advertisin
 
 const TRYON_JSON = `{"wearable": true|false, "slot": "${SLOTS.join("|")}", "placement": "exactly how and where it is worn, e.g. worn on the left wrist, dial facing out", "outfit": "complementary clothing that does not compete", "reason": "one sentence LOCAL", "onModel": true|false}`;
 
+const INFO_JSON = `{"brand": "only if a brand name or logo is clearly readable, else empty", "description": "3–5 sentences in the SELLER language for the product page: what it is, what it is made of (only if known), what makes it useful, its important characteristics, who or what it suits and its practical advantages — specific to THIS product, no generic filler, no invented facts",
+    "facts": [{"label": "4–8 characteristics: always the product type, category and colour, then what matters for this category; label in the SELLER language, chosen for this category (e.g. clothing: material, colour, style, season; shoes: type, material, sole; electronics: device type, functions; furniture: type, material, design; perfume: product type, packaging; food: product type)", "value": "", "sure": true|false}],
+    "benefits": [{"text": "2–6 word advantage supported by the photo or seller data (SELLER language)", "icon": "${CARD_ICONS.join("|")}"}],
+    "unknown": ["what cannot be determined from the photo, in the SELLER language (e.g. price, dimensions, exact material)"]}`;
 const PRODUCT_JSON = `"product": {"productName": "short generic name", "category": "", "subcategory": "", "productType": "", "colors": [""], "shape": "", "materials": ["only if visible or obvious"], "texture": "", "style": "",
   "visibleDetails": ["prints, logos, text, hardware… exactly as seen"], "intendedUse": "", "audience": "women|men|unisex|kids|baby|pets|general",
   "season": "winter|spring|summer|autumn|all|uncertain", "seasonConfidence": "high|medium|low", "notVisible": "what the photo does not show", "photoHasPerson": true|false,
-  "info": {"brand": "only if a brand name or logo is clearly readable, else empty", "description": "3–5 sentences in the SELLER language for the product page: what it is, what it is made of (only if known), what makes it useful, its important characteristics, who or what it suits and its practical advantages — specific to THIS product, no generic filler, no invented facts",
-    "facts": [{"label": "characteristic name in the SELLER language, chosen for this category (e.g. clothing: material, colour, style, season; shoes: type, material, sole; electronics: device type, functions; furniture: type, material, design; perfume: product type, packaging; food: product type)", "value": "", "sure": true|false}],
-    "benefits": [{"text": "2–6 word advantage supported by the photo or seller data (SELLER language)", "icon": "${CARD_ICONS.join("|")}"}],
-    "unknown": ["what cannot be determined from the photo, in the SELLER language (e.g. price, dimensions, exact material)"]}}`;
+  "info": ${INFO_JSON}}`;
 const CONCEPT_JSON = `{"title": "2–4 word concept name", "summary": "one or two sentences: the concept", "why": "why this suits the product", "environment": "", "atmosphere": "",
   "accessories": ["props / styling items"], "model": {"use": true|false, "age": "adult|child|none", "description": "", "pose": "", "styling": "", "interaction": "wearing|holding|using|presenting|none"},
   "lighting": "", "camera": "angle and lens", "composition": "", "style": "photography style", "styleFamily": "${FAMILY_KEYS.join("|")}|other", "palette": "colour palette", "colors": ["#RRGGBB", "3–5 hex colours of the palette"], "productPosition": "where and how large the product sits in the frame", "effects": "special visual effects or empty",
@@ -371,6 +372,8 @@ export async function direct(userId: string, uploadId: string, opts: {
   const up = await getOwnedUpload(userId, uploadId);
   const lang = await userLanguage(userId);
   const needProduct = !opts.product;
+  // a product analysed before product information existed: ask for it now (same call)
+  const needInfo = !needProduct && !opts.product?.info;
   const conceptLocal = CONCEPT_LOCAL.map((k) => `"${k}": ""`).join(", ");
   const productLocal = PRODUCT_LOCAL.map((k) => `"${k}": ""`).join(", ");
   const langName = LANGUAGE_NAME[lang] ?? "English";
@@ -379,7 +382,7 @@ export async function direct(userId: string, uploadId: string, opts: {
   productJson = productJson.replace(/}$/, `, "tryon": ${TRYON_JSON.replace("LOCAL", lang === "en" ? "" : `, "local": {"placement": "", "reason": ""} (in ${langName})`)}}`);
   const system = `${DIRECTOR_SYSTEM}${studioMode === "auto" ? universalRules(opts.market ?? marketSpec(undefined), opts.withMain !== false) : studioMode === "marketplace" ? marketRules(opts.market ?? marketSpec(undefined), opts.withMain !== false) : MODE_RULES[studioMode]}${tryonMode === "always" ? TRYON_RULES : tryonMode === "auto" ? PRESENT_RULES : ""}
 The SELLER language for "typography.headline" is ${langName}.
-Return JSON only, in English: {${needProduct ? `${productJson},\n` : ""}"concepts": [${opts.count} × ${CONCEPT_JSON}]}`
+Return JSON only, in English: {${needProduct ? `${productJson},\n` : needInfo ? `"productInfo": ${INFO_JSON},\n` : ""}"concepts": [${opts.count} × ${CONCEPT_JSON}]}`
     + (lang === "en" ? "" : `\nIn every concept also add "local": {${conceptLocal}} written in ${LANGUAGE_NAME[lang] ?? "English"} for the seller ("model": the person decision in one short phrase, "photography": light, camera and style in one short phrase).`);
   const parts = [
     opts.product ? `The product (already analysed): ${JSON.stringify({ ...opts.product, local: undefined })}.` : "",
@@ -393,11 +396,15 @@ Return JSON only, in English: {${needProduct ? `${productJson},\n` : ""}"concept
     sellerData(opts.details),
   ].filter(Boolean).join("\n");
   const raw = await completeJson<Record<string, unknown>>({
-    system, prefer: "openai", maxTokens: 1800 + 1100 * opts.count,
+    system, prefer: "openai", maxTokens: 2800 + 1200 * opts.count,
     messages: [{ role: "user", content: parts, images: [{ mime: up.mime, data: await readUpload(up) }] }],
   });
   const rawProduct = (raw.product ?? {}) as Record<string, unknown>;
-  const product = opts.product ?? cleanProduct(rawProduct);
+  // the information object is sometimes returned next to "product" instead of inside it: keep it either way
+  const rawInfo = [rawProduct.info, raw.info, raw.productInfo].find((x) => x && typeof x === "object") as Record<string, unknown> | undefined;
+  const product = opts.product
+    ? (needInfo && rawInfo ? { ...opts.product, info: cleanInfo(rawInfo) } : opts.product)
+    : cleanProduct({ ...rawProduct, ...(rawInfo ? { info: rawInfo } : {}) });
   const concepts = (Array.isArray(raw.concepts) ? raw.concepts : raw.concept ? [raw.concept] : [])
     .filter((c): c is Record<string, unknown> => Boolean(c) && typeof c === "object")
     .slice(0, opts.count)
@@ -437,6 +444,11 @@ export function sellerData(d: Details | undefined) {
 }
 /** The seller's facts the image model must respect (material, size, brand). */
 const sellerFacts = (d: Details | undefined) => [d?.material && `material: ${d.material}`, d?.size && `size: ${d.size}`, d?.brand && `brand: ${d.brand}`].filter(Boolean).join("; ");
+/** What the analysis is sure about (type, colour…), so the image keeps the real product's look; never drawn as text. */
+const knownFacts = (p: Product, d: Details | undefined) => {
+  const hidden = new Set((d?.hidden ?? []).map((x) => x.toLowerCase()));
+  return (p.info?.facts ?? []).filter((f) => f.sure && !hidden.has(f.label.toLowerCase())).slice(0, 8).map((f) => `${f.label}: ${f.value}`).join("; ");
+};
 
 /** Stage 2 prompt: the AI's scene, wrapped in fixed product-identity rules. */
 const MODE_IMAGE: Record<"premium" | "creative", string> = {
@@ -465,6 +477,7 @@ export function buildMarketplacePrompt(p: Product, c: Concept, spec: MarketSpec,
   return [
     `Professional e-commerce ${main ? "main listing" : "listing"} image for ${spec.label} of the product in the reference image: ${product}${details ? ` — ${details}` : ""}.`,
     sellerFacts(seller) ? `Seller's product data (true; keep the product consistent with it): ${sellerFacts(seller)}.` : "",
+    knownFacts(p, seller) ? `Identified product facts (keep the product consistent with them; draw no text): ${knownFacts(p, seller)}.` : "",
     "THE PRODUCT MUST STAY EXACTLY THE SAME as in the reference image: the same shape, proportions, colours, print and pattern, logos, text, labels, materials and every visible detail. Do not redesign, simplify, recolour or replace it, and do not add features it does not have.",
     `Design concept "${c.title}": ${c.summary}`,
     p.notVisible ? `The reference does not show: ${p.notVisible}. Keep those parts simple and consistent with the visible design — do not invent details for them.` : "",
@@ -501,6 +514,7 @@ export function buildScenePrompt(p: Product, c: Concept, instructions: string, v
   return [
     `Professional commercial advertising photograph of the product in the reference image: ${product}${details ? ` — ${details}` : ""}.`,
     sellerFacts(seller) ? `Seller's product data (true; keep the product consistent with it): ${sellerFacts(seller)}.` : "",
+    knownFacts(p, seller) ? `Identified product facts (keep the product consistent with them; draw no text): ${knownFacts(p, seller)}.` : "",
     "THE PRODUCT MUST STAY EXACTLY THE SAME as in the reference image: the same shape, proportions, colours, print and pattern, logos, text, labels, materials, stitching and every visible detail. Do not redesign, simplify, recolour or replace it with a similar item, and do not add features it does not have.",
     p.notVisible ? `The reference does not show: ${p.notVisible}. Keep those parts simple and consistent with the visible design.` : "",
     tryon && p.tryon?.wearable ? [
@@ -972,6 +986,7 @@ scenesRouter.post("/projects/:id/generate", requireVerified, serviceLimiter, asy
   const wanted = cfg.mode === "custom" ? cfg.instructions : "";
   let concepts: Concept[];
   let designed: Concept[] = [];
+  let product = s.product;
   // A concept shown to the seller but not photographed yet is used first (they saw and accepted it).
   const current = cfg.concept;
   const unused = matches(current, cfg, wanted)
@@ -980,18 +995,20 @@ scenesRouter.post("/projects/:id/generate", requireVerified, serviceLimiter, asy
   const variety = isListing(cfg.studioMode) ? "concepts" : b.variety;
   if (variety === "concepts") {
     const need = b.count - (unused ? 1 : 0);
-    if (need > 0) designed = (await design(user.id, p.upload_id, p.kind, cfg, { product: s.product, count: need, avoid: avoidOf(p), projectId: p.id, withMain: !(unused && current?.listingRole === "main") })).concepts;
+    if (need > 0) { const r = await design(user.id, p.upload_id, p.kind, cfg, { product: s.product, count: need, avoid: avoidOf(p), projectId: p.id, withMain: !(unused && current?.listingRole === "main") }); designed = r.concepts; product = r.product; }
     concepts = [...(unused ? [current!] : []), ...Array.from({ length: need }, (_, i) => designed[i % designed.length])];
   } else {
     let c = cfg.concept;
     if (!matches(c, cfg, wanted)) {
-      designed = (await design(user.id, p.upload_id, p.kind, cfg, { product: s.product, count: 1, avoid: avoidOf(p), projectId: p.id })).concepts;
+      const r = await design(user.id, p.upload_id, p.kind, cfg, { product: s.product, count: 1, avoid: avoidOf(p), projectId: p.id });
+      designed = r.concepts; product = r.product;
       c = designed[0];
     }
     concepts = Array.from({ length: b.count }, () => c!);
   }
-  if (designed.length) { await saveDirection(user.id, p, { product: s.product, concepts: designed }, { setCurrent: true }); p = await ownedProject(user.id, p.id); }
-  const r = await startMany(user.id, p, s.product, concepts, cfg, variety === "concepts" ? null : undefined);
+  // the design may have completed the analysis (product information): keep what it returned
+  if (designed.length) { await saveDirection(user.id, p, { product, concepts: designed }, { setCurrent: true }); p = await ownedProject(user.id, p.id); }
+  const r = await startMany(user.id, p, product, concepts, cfg, variety === "concepts" ? null : undefined);
   res.status(202).json({ items: await Promise.all(r.created.map((i) => serializeItem(user.id, i))), concepts: designed, limitMessage: r.limitMessage, limitResetsAt: r.limitResetsAt });
 });
 

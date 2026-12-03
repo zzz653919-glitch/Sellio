@@ -346,3 +346,34 @@ body::before {
   scrollbar-width: thin;
   scrollbar-color: var(--v-line) transparent;
 }
+
+/* ------------------------------------------------------------------ responsive */
+/* Phones: lighter glass blur and colour field (smoother scrolling on mobile GPUs). */
+@media (max-width: 767px) {
+  body::before { filter: blur(28px); }
+  .glass, .card { -webkit-backdrop-filter: blur(14px) saturate(130%); backdrop-filter: blur(14px) saturate(130%); }
+}
+/* Respect "reduce motion". */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+}
+/* Long words and URLs never push the page wider than the screen. */
+h1, h2, h3, p, li, dd, td { overflow-wrap: anywhere; }
+/* Fluid page headings. */
+.h-fluid { font-size: clamp(22px, 4.6vw + 6px, 30px); }
+
+/* Tables become stacked cards on phones (labels come from the header via data-label). */
+@media (max-width: 639px) {
+  .rtable table { min-width: 0 !important; }
+  .rtable thead { display: none; }
+  .rtable tbody, .rtable tbody > tr, .rtable tbody > tr > td { display: block; width: 100%; }
+  .rtable tbody > tr { margin-bottom: 8px; border: 1px solid var(--v-line-soft) !important; border-radius: 14px; background: var(--v-glass-2); padding: 8px 12px; }
+  .rtable tbody > tr > td { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 5px 0 !important; text-align: right; }
+  .rtable tbody > tr > td > * { min-width: 0; }
+  .rtable tbody > tr > td[data-label]::before { content: attr(data-label); flex: none; max-width: 45%; text-align: left; font-size: 12px; font-weight: 600; color: var(--v-muted); }
+  /* the first cell (the name of the row) is the card's title */
+  .rtable tbody > tr > td:first-child:not([colspan]) { justify-content: flex-start; text-align: left; font-weight: 600; padding-bottom: 6px !important; }
+  .rtable tbody > tr > td:first-child:not([colspan])::before { display: none; }
+  .rtable tbody > tr > td[colspan] { justify-content: center; text-align: center; }
+  .rtable tbody > tr > td[colspan]::before { display: none; }
+}

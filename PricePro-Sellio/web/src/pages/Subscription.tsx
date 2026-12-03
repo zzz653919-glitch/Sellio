@@ -3,7 +3,7 @@ import { Check, CreditCard, Crown } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { UsageMeter } from "../components/shared";
-import { Alert, Badge, Button, Card, PageHeader, PageLoader, Tabs, cx } from "../components/ui";
+import { Alert, Badge, Button, Card, PageHeader, PageLoader, Tabs, cx, TableWrap } from "../components/ui";
 import { get } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { fmtDate, fmtDateTime, fmtMoney } from "../lib/format";
@@ -103,7 +103,7 @@ export default function Subscription() {
       <Card className="mt-6 p-6">
         <h3 className="mb-4 font-semibold">{t("Subscription history")}</h3>
         {d.history.length === 0 ? <p className="text-sm muted">{t("No history yet.")}</p> : (
-          <div className="overflow-x-auto">
+          <TableWrap>
             <table className="w-full text-sm">
               <thead><tr className="text-left text-xs muted"><th className="py-2">{t("Date")}</th><th>{t("Event")}</th><th>{t("Plan")}</th><th className="text-right">{t("Amount")}</th></tr></thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -117,7 +117,7 @@ export default function Subscription() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </TableWrap>
         )}
       </Card>
     </div>

@@ -3,7 +3,7 @@ import { BarChart3, CheckCircle2, Download, FolderKanban, Heart, ImageIcon, Line
 import { useMemo, useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ErrorAlert, StatCard } from "../components/shared";
-import { Badge, Button, Card, Input, PageHeader, PageLoader, Select, Tabs } from "../components/ui";
+import { Badge, Button, Card, Input, PageHeader, PageLoader, Select, Tabs, TableWrap } from "../components/ui";
 import { get } from "../lib/api";
 import { downloadCsv, fmtAxis, fmtDateTime } from "../lib/format";
 import { useI18n } from "../lib/i18n";
@@ -131,7 +131,7 @@ export default function Analytics() {
           <Card className="p-5">
             <h2 className="mb-4 font-semibold">{t("Service performance")}</h2>
             {s.performance.length === 0 ? <p className="py-6 text-center text-sm muted">{t("No service operations in this period.")}</p> : (
-              <div className="overflow-x-auto">
+              <TableWrap>
                 <table className="w-full text-sm">
                   <thead><tr className="text-left text-xs muted"><th className="py-2">{t("Service")}</th><th>{t("Operations")}</th><th>{t("Success rate")}</th><th>{t("Avg. duration")}</th></tr></thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -145,7 +145,7 @@ export default function Analytics() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </TableWrap>
             )}
           </Card>
         </div>

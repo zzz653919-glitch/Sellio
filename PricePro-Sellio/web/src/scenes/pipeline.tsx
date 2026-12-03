@@ -42,7 +42,9 @@ export type Details = {
   price?: number; oldPrice?: number; currency?: Currency; specs?: { label: string; value: string }[]; hidden?: string[];
 };
 export type Currency = "UZS" | "USD" | "RUB" | "KZT" | "EUR";
-export type ProjectLike = { id: string; name: string; config: { studioMode?: string; platform?: string; details?: Details }; product: { productName: string; local?: { productName?: string }; info?: ProductInfo } | null };
+export type ProjectLike = { id: string; name: string; config: { studioMode?: string; platform?: string; details?: Details };
+  product: { productName: string; category?: string; productType?: string; colors?: string[]; materials?: string[]; style?: string; intendedUse?: string; season?: string; seasonConfidence?: string;
+    local?: { productName?: string; category?: string; productType?: string; colors?: string; style?: string; intendedUse?: string }; info?: ProductInfo } | null };
 
 /** Where a piece of product information comes from. */
 export type Source = "seller" | "image" | "guess";
@@ -56,6 +58,7 @@ export function formatPrice(n: number, cur: Currency = "UZS", lang = "uz") {
   if (cur === "KZT") return `${num(0)} ₸`;
   return `${num(0)} ${lang === "ru" ? "сум" : lang === "en" ? "UZS" : "so'm"}`;
 }
+const TYPE = /^(turi|mahsulot turi|type|product type|тип|вид|тип товара)$/i;
 const MATERIAL = /^(material|materiallar|mato|tarkib|material|материал|ткань|состав|composition|fabric)$/i;
 
 /**
@@ -69,7 +72,20 @@ export function productInfo(p: ProjectLike) {
   const MAT = lang === "ru" ? "Материал" : "Material";
   const info = p.product?.info;
   const hidden = new Set((d.hidden ?? []).map((x) => x.toLowerCase()));
-  const aiFacts: Fact[] = (info?.facts ?? []).filter((f) => !hidden.has(f.label.toLowerCase())).map((f) => ({ label: f.label, value: f.value, source: f.sure ? "image" : "guess" }));
+  // the AI's characteristics; for a product analysed without them, the analysis fields themselves (never the
+  // guessed materials — those stay "not verified")
+  const pr = p.product;
+  const L = (uz: string, ru: string, en: string) => (lang === "ru" ? ru : lang === "en" ? en : uz);
+  const fromAnalysis: { label: string; value: string; sure: boolean }[] = pr ? [
+    { label: L("Turi", "Тип", "Type"), value: pr.local?.productType || pr.productType || "", sure: true },
+    { label: L("Turkum", "Категория", "Category"), value: pr.local?.category || pr.category || "", sure: true },
+    { label: L("Rang", "Цвет", "Colour"), value: pr.local?.colors || (pr.colors ?? []).join(", "), sure: true },
+    { label: L("Uslub", "Стиль", "Style"), value: pr.local?.style || pr.style || "", sure: true },
+    { label: L("Ishlatilishi", "Назначение", "Use"), value: pr.local?.intendedUse || pr.intendedUse || "", sure: true },
+    { label: MAT, value: (pr.materials ?? []).join(", "), sure: false },
+  ].filter((f) => f.value && f.value !== "Other") : [];
+  const baseFacts = info?.facts?.length ? info.facts : fromAnalysis;
+  const aiFacts: Fact[] = baseFacts.filter((f) => !hidden.has(f.label.toLowerCase())).map((f) => ({ label: f.label, value: f.value, source: f.sure ? "image" : "guess" }));
   const sellerFacts: Fact[] = [
     ...(d.material ? [{ label: MAT, value: d.material, source: "seller" as const }] : []),
     ...(d.size ? [{ label: SIZE, value: d.size, source: "seller" as const }] : []),
@@ -89,6 +105,8 @@ export function productInfo(p: ProjectLike) {
     price, oldPrice, currency: d.currency ?? "UZS",
     discount: price && oldPrice ? Math.round(((oldPrice - price) / oldPrice) * 100) : undefined,
     material, facts, benefits: info?.benefits ?? [],
+    /** "Perfume · Beauty" — what the product is, for a small label under the name. */
+    kind: [aiFacts.find((f) => TYPE.test(f.label))?.value || pr?.local?.productType || pr?.productType, pr?.local?.category || pr?.category].filter((x, i, a) => x && x !== "Other" && a.indexOf(x) === i).slice(0, 2).join(" · "),
     // what the seller has since provided is no longer "unknown"
     unknown: (info?.unknown ?? []).filter((u) => !(
       (price && /narx|price|цена|стоим/i.test(u))
@@ -114,8 +132,8 @@ function naturalSize(src: string) {
 /** The platform this image was made for (marketplace or universal studio), otherwise null. */
 export const platformOf = (it: ItemLike, p: ProjectLike) => (listing(it.concept?.mode ?? p.config.studioMode) ? (it.concept?.platform ?? p.config.platform ?? "uzum") : null);
 /** Whether the AI planned card text for this image. */
-export const hasCard = (it: ItemLike) => Boolean(it.resultUploadId && it.concept?.typography && it.concept.typography.placement !== "none"
-  && (listing(it.concept.mode) || it.concept.typography.headline || it.concept.typography.features?.length));
+export const hasCard = (it: ItemLike) => Boolean(it.resultUploadId && (listing(it.concept?.mode)
+  || (it.concept?.typography && it.concept.typography.placement !== "none" && (it.concept.typography.headline || it.concept.typography.features?.length))));
 
 /**
  * The card the AI designed for a generated image: the photo full-bleed, its headline and up to three feature
@@ -128,7 +146,7 @@ export function cardDoc(it: ItemLike, p: ProjectLike, platforms: Record<string, 
   const ty = it.concept?.typography;
   const els: El[] = [{ id: `${it.id}-photo`, type: "image", src: `/api/files/${it.resultUploadId}`, x: 0, y: 0, w: 1, h: 1, fit: "cover", name: "AI photo" }];
   const lang = typeof document !== "undefined" ? document.documentElement.lang || "uz" : "uz";
-  if (ty && ty.placement !== "none" && listing(it.concept?.mode ?? p.config.studioMode)) els.push(...infoBlocks(it, p, ty, lang));
+  if (listing(it.concept?.mode ?? p.config.studioMode) && it.resultUploadId) els.push(...infoBlocks(it, p, ty ?? { headline: "", font: "Montserrat", placement: "top", color: "#111111" }, lang));
   else if (ty && ty.placement !== "none") {
     const side = ty.placement === "left" || ty.placement === "right";
     const bottom = ty.placement === "bottom";
@@ -155,75 +173,97 @@ export function cardDoc(it: ItemLike, p: ProjectLike, platforms: Record<string, 
   return { v: 1, templateId: "card-photo", format: "custom", w: size.w, h: size.h, bg: "#ffffff", els };
 }
 
-const DEFAULT_BLOCKS: Record<string, CardBlock[]> = { main: ["price", "material"], lifestyle: ["benefits", "price"], detail: ["features"], feature: ["specs", "price"] };
+/** A small icon for a characteristic, chosen from its label. */
+function factIcon(label: string) {
+  const l = label.toLowerCase();
+  if (/materi|mato|tarkib|fabric|ткан|состав/.test(l)) return "layers";
+  if (/rang|colou?r|цвет/.test(l)) return "palette";
+  if (/o.lcham|hajm|size|dimens|volume|razmer|размер|объ|габарит|uzunlik|kenglik/.test(l)) return "ruler";
+  if (/og.irlik|weight|вес/.test(l)) return "weight";
+  if (/turi|type|тип|вид|turkum|categor|катег/.test(l)) return "tag";
+  if (/uslub|style|стил|dizayn|design|дизайн/.test(l)) return "sparkles";
+  if (/mavsum|season|сезон/.test(l)) return "sun";
+  if (/brend|brand|бренд/.test(l)) return "award";
+  if (/qadoq|packag|упаков/.test(l)) return "package";
+  if (/hid|fragran|аромат/.test(l)) return "droplet";
+  if (/ishlat|use|назнач|maqsad/.test(l)) return "check";
+  return "circle-check";
+}
 
 /**
- * The card's information, laid out so the photo stays the main subject: the heading where the AI left space,
- * then up to three blocks the AI chose for this image — feature chips or a material label under the heading,
- * the price in a corner, and benefits with icons or a short specification panel. Missing data is never shown.
+ * The card's information, laid out so the photo stays the main subject. Every card shows what is known — never
+ * empty labels: the product name (or the AI's selling headline) with what it is, the price when the seller gave
+ * one, and a compact panel with small icons. The AI's choice for the image (cardInfo) decides which panel —
+ * characteristics, benefits or specifications — and the main card always carries the name, type and price.
  */
 function infoBlocks(it: ItemLike, p: ProjectLike, ty: Typo, lang: string): El[] {
   const info = productInfo(p);
   const id = (k: string) => `${it.id}-${k}`;
   const out: El[] = [];
-  const main = it.concept?.listingRole === "main";
-  const headline = main ? info.name : ty.headline || info.name;
-  const side = ty.placement === "left" || ty.placement === "right";
-  const bottom = ty.placement === "bottom";
-  const right = ty.placement === "right";
+  const role = it.concept?.listingRole ?? "lifestyle";
+  const asked = it.concept?.cardInfo ?? [];
+  const main = role === "main";
+  const placement = ty.placement === "none" ? "top" : ty.placement;
+  const side = placement === "left" || placement === "right";
+  const bottom = placement === "bottom";
+  const right = placement === "right";
   const align = side ? (right ? "right" : "left") : "center";
   const hx = side ? (right ? 0.5 : 0.05) : 0.06, hw = side ? 0.45 : 0.88;
-  // which blocks: the AI's choice, otherwise by the image's job; only what is known
-  const wanted = (it.concept?.cardInfo?.length ? it.concept.cardInfo : DEFAULT_BLOCKS[it.concept?.listingRole ?? "lifestyle"] ?? ["features"]);
-  const features = (ty.features?.length ? ty.features : info.facts.filter((f) => f.source !== "guess").map((f) => f.value)).slice(0, 3);
-  const specs = info.facts.filter((f) => f.source !== "guess").slice(0, 4);
-  const has: Record<CardBlock, boolean> = { price: Boolean(info.price), material: Boolean(info.material), features: features.length > 0, benefits: info.benefits.length > 0, specs: specs.length >= 2 };
-  const blocks = wanted.filter((b) => has[b]).slice(0, 3);
-  // the heading
-  const headY = bottom ? 0.8 : side ? 0.07 : 0.045;
-  out.push({ id: id("headline"), type: "text", role: "headline", text: headline, font: ty.font, size: headline.length > 26 ? 64 : 80, weight: fontWeight(ty.font, 800), color: ty.color,
+  const known = info.facts.filter((f) => f.source !== "guess" && f.value);
+  // the heading: the product name on the main card, otherwise the AI's selling headline (or the name)
+  const headline = (main ? info.name : ty.headline || info.name).trim();
+  const headY = bottom ? 0.79 : side ? 0.07 : 0.045;
+  out.push({ id: id("headline"), type: "text", role: "headline", text: headline, font: ty.font, size: headline.length > 26 ? 62 : 78, weight: fontWeight(ty.font, 800), color: ty.color,
     align, valign: "middle", shadow: true, x: hx, y: headY, w: hw, h: 0.11, name: "Headline" });
-  // zone under (or above) the heading: feature chips or the material label
-  let zoneY = bottom ? headY - 0.08 : headY + 0.125;
-  const chip = (key: string, text: string, box: { x: number; y: number; w: number; h: number }, strong = false): El => ({
-    id: id(key), type: "text", role: "label", text, font: "Inter", size: 28, weight: strong ? 700 : 600, color: strong ? "#FFFFFF" : "#1F2937", align, valign: "middle", ...box, name: key,
-    bg: { fill: strong ? "rgba(17,24,39,0.82)" : "rgba(255,255,255,0.9)", shape: "pill", padX: 16, padY: 8 },
+  // what the product is (and the brand) in a small label next to the heading
+  const sub = [info.brand, info.kind].filter(Boolean).join(" · ");
+  let zoneY = bottom ? headY - 0.065 : headY + 0.115;
+  const chip = (key: string, text: string, box: { x: number; y: number; w: number; h: number }, dark = false): El => ({
+    id: id(key), type: "text", role: "label", text, font: "Inter", size: 26, weight: dark ? 700 : 600, color: dark ? "#FFFFFF" : "#1F2937", align, valign: "middle", ...box, name: key,
+    bg: { fill: dark ? "rgba(17,24,39,0.82)" : "rgba(255,255,255,0.9)", shape: "pill", padX: 16, padY: 7 },
   });
-  if (blocks.includes("material")) {
-    out.push(chip("material", info.material!, { x: hx, y: zoneY, w: hw, h: 0.055 }, true));
-    zoneY += bottom ? -0.07 : 0.07;
+  if (sub && (main || role === "feature")) { out.push(chip("kind", sub, { x: hx, y: zoneY, w: hw, h: 0.05 }, true)); zoneY += bottom ? -0.065 : 0.065; }
+  // feature labels: the AI's highlights, otherwise benefits — on the lifestyle and detail cards
+  const labels = (ty.features?.length ? ty.features : info.benefits.map((b) => b.text)).filter(Boolean).slice(0, 3);
+  if (!main && role !== "feature" && labels.length && (role === "detail" || asked.includes("features") || !info.benefits.length)) {
+    labels.forEach((f, i) => out.push(chip(`feature-${i}`, f, side ? { x: hx, y: zoneY + (bottom ? -1 : 1) * i * 0.065, w: hw, h: 0.05 } : { x: 0.06 + (i * 0.88) / labels.length, y: zoneY, w: 0.88 / labels.length - 0.02, h: 0.05 })));
   }
-  if (blocks.includes("features")) {
-    features.forEach((f, i) => out.push(chip(`feature-${i}`, f, side ? { x: hx, y: zoneY + (bottom ? -1 : 1) * i * 0.07, w: hw, h: 0.055 } : { x: 0.06 + (i * 0.88) / features.length, y: zoneY, w: 0.88 / features.length - 0.02, h: 0.055 })));
-  }
-  // the price: a tasteful block in the corner away from the heading
-  if (blocks.includes("price") && info.price) {
+  // the price: highlighted on the main and feature cards and wherever the AI asked for it
+  const showPrice = Boolean(info.price) && (main || role === "feature" || asked.includes("price"));
+  if (showPrice) {
     const px = right ? 0.05 : side ? 0.55 : 0.05, pw = 0.4;
     const py = bottom ? 0.05 : 0.83;
     const pAlign = right ? "left" : side ? "right" : "left";
-    out.push({ id: id("price-bg"), type: "shape", shape: "rect", fill: "rgba(255,255,255,0.92)", radius: 22, x: px, y: py, w: pw, h: info.oldPrice ? 0.12 : 0.085, name: "Price panel" });
+    out.push({ id: id("price-bg"), type: "shape", shape: "rect", fill: "rgba(255,255,255,0.93)", radius: 22, x: px, y: py, w: pw, h: info.oldPrice ? 0.12 : 0.085, name: "Price panel" });
     if (info.oldPrice) out.push({ id: id("old-price"), type: "text", role: "oldPrice", text: formatPrice(info.oldPrice, info.currency, lang), font: "Inter", size: 26, weight: 500, color: "#6B7280", strike: true, align: pAlign, valign: "middle", x: px + 0.03, y: py + 0.01, w: pw - 0.06, h: 0.035, name: "Previous price" });
-    out.push({ id: id("price"), type: "text", role: "price", text: formatPrice(info.price, info.currency, lang), font: ty.font, size: 50, weight: fontWeight(ty.font, 800), color: "#111827", align: pAlign, valign: "middle", x: px + 0.03, y: py + (info.oldPrice ? 0.045 : 0.012), w: pw - 0.06, h: 0.06, name: "Price" });
+    out.push({ id: id("price"), type: "text", role: "price", text: formatPrice(info.price!, info.currency, lang), font: ty.font, size: 50, weight: fontWeight(ty.font, 800), color: "#111827", align: pAlign, valign: "middle", x: px + 0.03, y: py + (info.oldPrice ? 0.045 : 0.012), w: pw - 0.06, h: 0.06, name: "Price" });
     if (info.discount) out.push({ id: id("discount"), type: "text", role: "discount", text: `−${info.discount}%`, font: "Inter", size: 30, weight: 800, color: "#FFFFFF", align: "center", valign: "middle", x: right ? px + pw - 0.13 : side ? px - 0.02 : px + pw - 0.13, y: py - 0.035, w: 0.15, h: 0.05, name: "Discount", bg: { fill: "#E11D48", shape: "pill", padX: 14, padY: 6 } });
   }
-  // benefits with small icons, or a short specification panel, opposite the price
-  const panel = blocks.includes("benefits") ? "benefits" : blocks.includes("specs") ? "specs" : null;
-  if (panel) {
-    const rows = panel === "benefits" ? info.benefits.slice(0, 3).map((b) => ({ icon: b.icon, text: b.text })) : specs.map((f) => ({ icon: "", text: `${f.label}: ${f.value}` }));
-    const pw = 0.46, rowH = 0.058, ph = rows.length * rowH + 0.03;
-    const px = side ? hx : blocks.includes("price") ? 0.49 : 0.27;
-    const py = side ? 0.86 - ph : bottom ? 0.05 + (blocks.includes("price") ? 0 : 0) : 0.95 - ph;
-    out.push({ id: id(`${panel}-bg`), type: "shape", shape: "rect", fill: "rgba(255,255,255,0.9)", radius: 22, x: px, y: py, w: pw, h: ph, name: panel === "benefits" ? "Benefits panel" : "Specifications panel" });
+  // the information panel with small icons: benefits on lifestyle cards (or when asked), characteristics on the
+  // main card (the material first), a longer specification list on the feature card
+  const benefitRows = info.benefits.slice(0, 3).map((b) => ({ icon: b.icon, text: b.text }));
+  const factRows = (n: number) => {
+    const mat = known.find((f) => MATERIAL.test(f.label) || f.label === "Material" || f.label === "Материал");
+    const rest = known.filter((f) => f !== mat && !(info.kind && info.kind.includes(f.value)));
+    return [...(mat ? [mat] : []), ...rest].slice(0, n).map((f) => ({ icon: factIcon(f.label), text: `${f.label}: ${f.value}` }));
+  };
+  const wantBenefits = benefitRows.length > 0 && (asked.includes("benefits") || role === "lifestyle") && !asked.includes("specs");
+  const rows = main ? factRows(3) : role === "feature" || asked.includes("specs") || asked.includes("material") ? factRows(4) : wantBenefits ? benefitRows : factRows(3).length >= 2 ? factRows(3) : benefitRows;
+  if (rows.length) {
+    const panel = rows === benefitRows ? "benefits" : "specs";
+    const pw = showPrice && !side ? 0.47 : 0.6, rowH = 0.056, ph = rows.length * rowH + 0.03;
+    const px = side ? hx : showPrice ? 0.48 : 0.2;
+    const py = side ? 0.86 - ph : bottom ? 0.05 : 0.95 - ph;
+    out.push({ id: id(`${panel}-bg`), type: "shape", shape: "rect", fill: "rgba(255,255,255,0.9)", radius: 22, x: px, y: py, w: side ? hw : pw, h: ph, name: panel === "benefits" ? "Benefits panel" : "Specifications panel" });
     rows.forEach((r, i) => {
       const y = py + 0.015 + i * rowH;
-      if (r.icon) out.push({ id: id(`benefit-icon-${i}`), type: "image", src: iconSrc(r.icon, "#0E7490"), fit: "contain", x: px + 0.02, y: y + 0.008, w: 0.04, h: rowH - 0.016, name: `Icon ${i + 1}` });
-      out.push({ id: id(`${panel}-${i}`), type: "text", role: panel === "specs" ? "desc" : "label", text: r.text, font: "Inter", size: 24, weight: panel === "specs" ? 500 : 600, color: "#1F2937", align: "left", valign: "middle",
-        x: px + (r.icon ? 0.07 : 0.03), y, w: pw - (r.icon ? 0.09 : 0.06), h: rowH, name: `${panel === "specs" ? "Spec" : "Benefit"} ${i + 1}` });
+      out.push({ id: id(`${panel}-icon-${i}`), type: "image", src: iconSrc(r.icon, "#0E7490"), fit: "contain", x: px + 0.02, y: y + 0.01, w: 0.038, h: rowH - 0.02, name: `Icon ${i + 1}` });
+      out.push({ id: id(`${panel}-${i}`), type: "text", role: panel === "specs" ? "desc" : "label", text: r.text, font: "Inter", size: 23, weight: panel === "specs" ? 500 : 600, color: "#1F2937", align: "left", valign: "middle",
+        x: px + 0.07, y, w: (side ? hw : pw) - 0.09, h: rowH, name: `${panel === "specs" ? "Spec" : "Benefit"} ${i + 1}` });
     });
   }
   return out;
 }
-
 
 /** Downloads the finished card as a full-size PNG. */
 export async function downloadCard(it: ItemLike, p: ProjectLike, platforms: Record<string, Spec>) {

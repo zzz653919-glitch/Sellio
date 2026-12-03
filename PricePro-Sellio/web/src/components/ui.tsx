@@ -1,8 +1,8 @@
 import { AnimatePresence, motion } from "framer-motion";
 import { AlertTriangle, CheckCircle2, Info, Loader2, X, XCircle } from "lucide-react";
 import {
-  createContext, useCallback, useContext, useEffect, useState,
-  type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes,
+  createContext, useCallback, useContext, useEffect, useRef, useState,
+  type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type RefObject, type SelectHTMLAttributes,
 } from "react";
 import { useI18n } from "../lib/i18n";
 
@@ -98,13 +98,43 @@ export function EmptyState({ icon, title, text, action }: { icon: ReactNode; tit
   );
 }
 
+/**
+ * Gives every cell of the table inside `ref` a data-label from its column header, so the table can show as stacked
+ * cards on phones (see .rtable in index.css). Runs after every render and when rows change.
+ */
+export function useTableLabels(ref: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    const root = ref.current;
+    if (!root) return;
+    const apply = () => {
+      for (const table of Array.from(root.querySelectorAll("table"))) {
+        const heads = Array.from(table.querySelectorAll("thead th")).map((th) => (th as HTMLElement).innerText.trim());
+        for (const tr of Array.from(table.querySelectorAll("tbody > tr"))) {
+          Array.from(tr.children).forEach((td, i) => { if (!td.hasAttribute("colspan") && heads[i] !== undefined && td.getAttribute("data-label") !== heads[i]) td.setAttribute("data-label", heads[i]); });
+        }
+      }
+    };
+    apply();
+    const obs = new MutationObserver(apply);
+    obs.observe(root, { childList: true, subtree: true });
+    return () => obs.disconnect();
+  });
+}
+
+/** Wraps a table: stacked cards on phones, horizontal scroll on larger screens. */
+export function TableWrap({ children, className }: { children: ReactNode; className?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useTableLabels(ref);
+  return <div ref={ref} className={cx("rtable overflow-x-auto", className)}>{children}</div>;
+}
+
 export function PageHeader({ title, subtitle, icon, actions }: { title: string; subtitle?: string; icon?: ReactNode; actions?: ReactNode }) {
   return (
     <div className="mb-6 flex flex-col gap-4 px-1.5 pt-2 sm:flex-row sm:items-end sm:justify-between">
       <div className="flex items-center gap-3.5">
         {icon && <div className="tile hidden h-12 w-12 rounded-2xl sm:grid [&>svg]:h-6 [&>svg]:w-6">{icon}</div>}
         <div className="min-w-0">
-          <h1 className="text-[26px] font-extrabold leading-tight tracking-[-0.03em] sm:text-[30px]">{title}</h1>
+          <h1 className="h-fluid font-extrabold leading-tight tracking-[-0.03em]">{title}</h1>
           {subtitle && <p className="mt-1.5 text-[14.5px] muted">{subtitle}</p>}
         </div>
       </div>
@@ -122,13 +152,13 @@ export function Alert({ tone = "info", title, children, action }: { tone?: "info
   }[tone];
   const Icon = { info: Info, warning: AlertTriangle, error: XCircle, success: CheckCircle2 }[tone];
   return (
-    <div role={tone === "error" ? "alert" : "status"} className={cx("flex gap-3 rounded-[14px] border p-3.5 text-sm text-[var(--v-text)]", cls)}>
+    <div role={tone === "error" ? "alert" : "status"} className={cx("flex flex-wrap gap-3 rounded-[14px] border p-3.5 text-sm text-[var(--v-text)] sm:flex-nowrap", cls)}>
       <Icon className="mt-0.5 h-4 w-4 flex-none" />
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 basis-[calc(100%-2rem)] sm:basis-auto">
         {title && <p className="font-semibold">{title}</p>}
         {children && <div className={title ? "mt-0.5 opacity-90" : ""}>{children}</div>}
       </div>
-      {action}
+      {action && <div className="ml-7 shrink-0 sm:ml-0 sm:self-center">{action}</div>}
     </div>
   );
 }
@@ -143,12 +173,12 @@ export function Modal({ open, onClose, title, children, wide }: { open: boolean;
   return (
     <AnimatePresence>
       {open && (
-        <motion.div className="fixed inset-0 z-50 flex items-center justify-center bg-[#030612]/55 p-4 backdrop-blur-sm" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onMouseDown={onClose}>
+        <motion.div className="fixed inset-0 z-50 flex items-end justify-center bg-[#030612]/55 p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] backdrop-blur-sm sm:items-center sm:p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onMouseDown={onClose}>
           <motion.div
             role="dialog"
             aria-modal="true"
             aria-label={title}
-            className={cx("max-h-[90vh] w-full overflow-y-auto rounded-[22px] border border-[var(--v-line)] bg-[var(--v-pop)] p-6 shadow-[inset_0_1px_0_var(--v-hi),var(--v-drop)] backdrop-blur-2xl", wide ? "max-w-4xl" : "max-w-md")}
+            className={cx("max-h-[90dvh] w-full overflow-y-auto rounded-[22px] border border-[var(--v-line)] bg-[var(--v-pop)] p-4 sm:p-6 shadow-[inset_0_1px_0_var(--v-hi),var(--v-drop)] backdrop-blur-2xl", wide ? "max-w-4xl" : "max-w-md")}
             initial={{ y: 16, scale: 0.98 }}
             animate={{ y: 0, scale: 1 }}
             exit={{ y: 16, scale: 0.98 }}

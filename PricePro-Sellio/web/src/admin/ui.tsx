@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useState, type ReactNode } from "react";
-import { Button, Field, Input, Modal, cx } from "../components/ui";
+import { useRef, useState, type ReactNode } from "react";
+import { Button, Field, Input, Modal, cx, useTableLabels } from "../components/ui";
 import { ErrorAlert } from "../components/shared";
 import { get } from "../lib/api";
 import { fmtNumber } from "../lib/format";
@@ -54,11 +54,14 @@ export function Pager({ page, limit, total, onPage }: { page: number; limit: num
   );
 }
 
-/** A table with a horizontal scroll on small screens. */
+/** A table: stacked cards on phones, a horizontally scrollable table on larger screens. */
 export function Table({ head, children, empty }: { head: ReactNode[]; children: ReactNode; empty?: boolean }) {
   const { t } = useI18n();
+  const ref = useRef<HTMLDivElement>(null);
+  useTableLabels(ref);
+  // phones: every row is a card with the column names (rtable); larger screens: a table that can scroll sideways
   return (
-    <div className="overflow-x-auto">
+    <div ref={ref} className="rtable overflow-x-auto">
       <table className="w-full min-w-[460px] text-sm">
         <thead className="text-left text-xs font-bold text-[var(--v-muted)]"><tr>{head.map((h, i) => <th key={i} className="whitespace-nowrap bg-[var(--v-th)] py-2.5 pr-3 first:rounded-l-[10px] first:pl-3 last:rounded-r-[10px]">{h}</th>)}</tr></thead>
         <tbody className="[&>tr]:border-t [&>tr]:border-[var(--v-line-soft)] [&>tr:first-child]:border-t-0 [&_td]:py-2.5 [&_td]:pr-3 [&_td:first-child]:pl-3">{children}</tbody>

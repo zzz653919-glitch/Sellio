@@ -98,3 +98,45 @@ test("product information: AI facts with certainty, seller data wins, prices nev
     setImageProviderForTests(null);
   }
 });
+
+test("product information reaches the plan and the images: info next to the product, older analyses completed", async () => {
+  const { setImageProviderForTests } = await import("../src/modules/studio/provider.js");
+  const calls: { prompt: string }[] = [];
+  setImageProviderForTests({ name: "test", model: "m", edit: async (r: { prompt: string; size: string }) => { calls.push(r); const [w, h] = r.size.split("x").map(Number); return makePng(w / 4, h / 4); } } as never);
+  const asked: string[] = [];
+  const { info, ...bare } = SHIRT;
+  let mode: "top" | "none" | "late" = "top";
+  setLlmFetchForTests((async (_u: string, init: { body: string }) => {
+    const body = JSON.parse(init.body);
+    asked.push(String(body.messages[0].content) + "\n" + (body.messages[1].content as { type: string; text?: string }[]).find((x) => x.type === "text")!.text);
+    const concepts = [{ title: "P", summary: "s", environment: "e", scenePrompt: "The product.", model: { use: false, age: "none" }, listingRole: "main" }];
+    if (mode === "top") return openai({ product: bare, info, concepts }); // the model put "info" beside "product"
+    if (mode === "none") return openai({ product: bare, concepts }); // an analysis without information
+    return openai({ productInfo: info, concepts }); // asked later for a known product
+  }) as never);
+  c.OPENAI_API_KEY = "o-key"; features.llm = true;
+  try {
+    const { client, user } = await newUser();
+    await run("UPDATE users SET plan = 'max' WHERE id = ?", user.id);
+    const a = (await client.post("/api/scenes/projects", { uploadId: await upload(client), studioMode: "auto", generate: 1 })).data.project;
+    assert.equal(a.product.info.facts.length, 2, "kept although returned next to the product");
+    await settle(client, a.id);
+    assert.match(calls.at(-1)!.prompt, /Identified product facts \(keep the product consistent with them; draw no text\): Rang: Oq/);
+    assert.doesNotMatch(calls.at(-1)!.prompt, /Zig'ir \(taxminan\)/, "guesses never reach the image prompt as facts");
+    mode = "none";
+    const b = (await client.post("/api/scenes/projects", { uploadId: await upload(client), studioMode: "auto", generate: 0 })).data.project;
+    assert.equal(b.product.info, undefined);
+    mode = "late";
+    await client.post(`/api/scenes/projects/${b.id}/generate`, { count: 2 });
+    assert.match(asked.at(-1)!, /"productInfo": \{"brand"/, "the missing information is asked for in the same call");
+    const b2 = (await client.get(`/api/scenes/projects/${b.id}`)).data.project;
+    assert.equal(b2.product.info.description, "Yengil oq ko'ylak, yozgi kunlar uchun.");
+    await settle(client, b.id);
+    // once it is there, it is not asked again
+    await client.post(`/api/scenes/projects/${b.id}/generate`, { count: 1 });
+    assert.doesNotMatch(asked.at(-1)!, /"productInfo":/);
+    await settle(client, b.id);
+  } finally {
+    setImageProviderForTests(null);
+  }
+});

@@ -40,14 +40,14 @@ export default function Notifications() {
           {q.data!.items.map((n) => {
             const Icon = ICON[n.type] ?? Bell;
             return (
-              <div key={n.id} className={cx("flex gap-4 p-4", !n.read && "bg-brand-50/40 dark:bg-brand-500/5")}>
+              <div key={n.id} className={cx("flex flex-wrap gap-x-3 gap-y-1 p-3.5 sm:flex-nowrap sm:gap-4 sm:p-4", !n.read && "bg-brand-50/40 dark:bg-brand-500/5")}>
                 <span className="h-fit rounded-xl bg-slate-100 p-2.5 text-slate-600 dark:bg-slate-800 dark:text-slate-300"><Icon className="h-4 w-4" /></span>
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1 basis-[calc(100%-3.5rem)] sm:basis-auto">
                   <p className="flex items-center gap-2 text-sm font-semibold">{!n.read && <Circle className="h-2 w-2 fill-brand-600 text-brand-600" />}{tr(n.title)}</p>
                   <p className="mt-0.5 text-sm muted">{tr(n.body)}</p>
                   <p className="mt-1 text-xs muted" title={fmtDateTime(n.createdAt)}>{timeAgo(n.createdAt)}</p>
                 </div>
-                <div className="flex flex-none items-start gap-1">
+                <div className="ml-auto flex flex-none items-start gap-1 sm:ml-0">
                   {n.link && (
                     <Link to={n.link} onClick={() => !n.read && act.mutate({ path: `/notifications/${n.id}/read`, method: "POST" })}
                       className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800" title={t("Open")} aria-label={t("Open")}><ExternalLink className="h-4 w-4" /></Link>

@@ -3150,4 +3150,7 @@ export const RU: Record<string, string> = {
   "e.g. 100% cotton": "например, 100% хлопок",
   "e.g. S–XL, 120×60 cm, 50 ml": "например, S–XL, 120×60 см, 50 мл",
   "the AI suggests one": "ИИ предложит сам",
+  "Collapse menu": "Свернуть меню",
+  "Expand menu": "Развернуть меню",
+  "Edit the selected element": "Редактировать выбранный элемент",
 };

@@ -125,8 +125,11 @@ export function ProductInfoCard({ p, onSave, saving }: { p: ProjectLike; onSave:
       {info.facts.length > 0 && (
         <dl className="divide-y divide-[var(--v-line-soft)] rounded-xl border border-[var(--v-line)] text-sm" data-testid="info-facts">
           {info.facts.map((f) => (
-            <div key={`${f.source}-${f.label}`} className="flex items-center gap-2 px-3 py-1.5">
-              <dt className="w-32 shrink-0 muted">{f.label}</dt><dd className={cx("min-w-0 flex-1", f.source === "guess" && "italic")}>{f.value}</dd><SourceTag source={f.source} />
+            <div key={`${f.source}-${f.label}`} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0.5 px-3 py-1.5">
+              {/* label and source on top, the value below: readable in the narrow side column and on phones */}
+              <dt className="min-w-0 text-xs muted">{f.label}</dt>
+              <span className="justify-self-end"><SourceTag source={f.source} /></span>
+              <dd className={cx("col-span-2 min-w-0", f.source === "guess" && "italic")}>{f.value}</dd>
             </div>
           ))}
         </dl>

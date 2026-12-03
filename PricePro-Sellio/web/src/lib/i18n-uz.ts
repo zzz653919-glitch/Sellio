@@ -3215,4 +3215,7 @@ export const UZ: Record<string, string> = {
   "e.g. 100% cotton": "masalan, 100% paxta",
   "e.g. S–XL, 120×60 cm, 50 ml": "masalan, S–XL, 120×60 sm, 50 ml",
   "the AI suggests one": "AI o'zi taklif qiladi",
+  "Collapse menu": "Menyuni yig'ish",
+  "Expand menu": "Menyuni yoyish",
+  "Edit the selected element": "Tanlangan elementni tahrirlash",
 };

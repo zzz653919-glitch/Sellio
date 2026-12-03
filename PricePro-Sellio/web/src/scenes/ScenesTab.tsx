@@ -562,8 +562,9 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
   const header = (
     <div className="flex flex-wrap items-center gap-2">
       <Button variant="ghost" size="sm" icon={<ArrowLeft className="h-4 w-4" />} onClick={() => go({})}>{t(tryon ? "Try-on projects" : "Previous projects")}</Button>
-      <h2 className="min-w-0 flex-1 truncate text-lg font-bold">{p.product?.local?.productName || p.name}</h2>
-      <Button size="sm" variant="ghost" icon={<Trash2 className="h-4 w-4" />} onClick={() => setDelProject(true)}>{t("Delete")}</Button>
+      <Button size="sm" variant="ghost" className="ml-auto sm:order-last" icon={<Trash2 className="h-4 w-4" />} onClick={() => setDelProject(true)}>{t("Delete")}</Button>
+      {/* phones: the name gets its own full-width line instead of being cut to "A…" */}
+      <h2 className="w-full min-w-0 text-lg font-bold sm:w-auto sm:flex-1 sm:truncate">{p.config.details?.name || p.product?.local?.productName || p.name}</h2>
     </div>
   );
   const confirmDelete = (
@@ -580,7 +581,7 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
           <span className="inline-flex items-center gap-2"><img src={p.similar.originalUrl} alt="" className="h-8 w-8 rounded object-contain" />{p.similar.name} — <b>{p.similar.conceptTitle}</b></span>
         </Alert>
       )}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[420px_minmax(0,1fr)]">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[340px_minmax(0,1fr)] xl:grid-cols-[400px_minmax(0,1fr)]">
         <div className="space-y-5">
           {market && <ProductInfoCard p={p} saving={saveDetails.isPending} onSave={(d) => saveDetails.mutate(d)} />}
           <ProductCard p={p} onScene={() => toScene.mutate()} sceneBusy={toScene.isPending} busy={analyse.isPending} onAnalyse={() => analyse.mutate(undefined)} onPhoto={(f) => analyse.mutate(f)} onMain={(id) => id !== p.uploadId && mainPhoto.mutate(id)} />
@@ -689,7 +690,7 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
                     {it?.instructions && <span className="absolute bottom-2 left-2 max-w-[90%] truncate rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700" title={it.instructions}>✎ {it.instructions}</span>}
                   </div>
                   <p className="truncate px-2 pt-2 text-xs font-semibold" title={g.label}>{g.label}</p>
-                  <div className="flex items-center justify-end gap-0.5 px-1.5 pb-1.5">
+                  <div className="flex flex-wrap items-center justify-end gap-0.5 px-1.5 pb-1.5">
                     {isReady && <button type="button" onClick={() => setViewing(idx)} title={t("Preview")} aria-label={t("Preview")} className="rounded-lg p-1.5 muted hover:bg-[var(--v-th)]"><Eye className="h-4 w-4" /></button>}
                     {it && !pending(it) && <button type="button" onClick={() => again.mutate({ id: it.id, kind: "regenerate" })} disabled={again.isPending || blocked} title={t("Regenerate")} aria-label={t("Regenerate")} className="rounded-lg p-1.5 muted hover:bg-[var(--v-th)]" data-testid="scene-regenerate"><RefreshCw className="h-4 w-4" /></button>}
                     {it && <button type="button" onClick={() => again.mutate({ id: it.id, kind: "variation" })} disabled={again.isPending || blocked} title={t("Another shot of this concept")} aria-label={t("Another shot of this concept")} className="rounded-lg p-1.5 muted hover:bg-[var(--v-th)]" data-testid="scene-variation"><Plus className="h-4 w-4" /></button>}

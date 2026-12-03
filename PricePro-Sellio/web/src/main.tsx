@@ -1,6 +1,7 @@
 import { MutationCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { MotionConfig } from "framer-motion";
 import { BrowserRouter } from "react-router-dom";
 import { App } from "./App";
 import { ToastProvider } from "./components/ui";
@@ -34,7 +35,8 @@ void loadDict(read()).catch(() => {}).finally(() => createRoot(document.getEleme
           <I18nProvider>
             <ToastProvider>
               <AuthProvider>
-                <App />
+                {/* animations follow the device's "reduce motion" setting */}
+                <MotionConfig reducedMotion="user"><App /></MotionConfig>
               </AuthProvider>
             </ToastProvider>
           </I18nProvider>
