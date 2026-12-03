@@ -24,7 +24,7 @@ export type Settings = {
   manualPayment: ManualPayment;
   ai: { imageModel: string | null; textProvider: "gemini" | "openai" | null; openaiTextModel: string | null; geminiModel: string | null };
   /** Changes to the marketplace image requirements (Marketplace mode), per platform. */
-  marketplaceSpecs: Record<string, Partial<{ ratio: "1:1" | "3:4" | "4:5" | "2:3"; background: string; fill: number; shadow: "none" | "soft"; modelPhotos: boolean }>>;
+  marketplaceSpecs: Record<string, Partial<{ ratio: "1:1" | "3:4" | "4:5" | "2:3"; background: string; fill: number; shadow: "none" | "soft"; modelPhotos: boolean; plainMain: boolean }>>;
 };
 
 export const DEFAULT_SETTINGS: Settings = {

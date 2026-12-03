@@ -59,7 +59,7 @@ test("studio modes: Premium, Creative and Marketplace give different instruction
     const { client, user } = await newUser();
     await run("UPDATE users SET plan = 'max' WHERE id = ?", user.id);
     const opts = (await client.get("/api/scenes/options")).data;
-    assert.deepEqual(opts.modes, ["premium", "creative", "marketplace"]);
+    assert.deepEqual(opts.modes, ["auto", "premium", "creative", "marketplace"]);
     assert.equal(opts.platforms.uzum.ratio, "3:4");
 
     // PREMIUM: luxury rules for the AI and the image, premium style families only; a wearable is tried on
@@ -112,7 +112,7 @@ test("studio modes: Premium, Creative and Marketplace give different instruction
     assert.equal(mk.config.concept.platform, "uzum");
     assert.equal(mk.concepts[0].listingRole, "main");
     assert.deepEqual(mk.concepts[0].colors, ["#111111", "#D4AF37"], "invalid colours are dropped");
-    assert.deepEqual(mk.concepts[0].typography, { headline: "Yangi kolleksiya", font: "Playfair Display", placement: "bottom", color: "#FFFFFF" });
+    assert.deepEqual(mk.concepts[0].typography, { headline: "Yangi kolleksiya", font: "Playfair Display", placement: "bottom", color: "#FFFFFF", features: [] });
     let s = await settle(client, mk.id);
     // stage 2 — the image model gets the original photo and each plan
     const four = calls.slice(-4);

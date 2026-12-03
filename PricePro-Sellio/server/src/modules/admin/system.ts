@@ -164,6 +164,7 @@ const settingsSchema = z.object({
     fill: z.number().int().min(50).max(95),
     shadow: z.enum(["none", "soft"]),
     modelPhotos: z.boolean(),
+    plainMain: z.boolean(),
   }).partial()).optional(),
   password: z.string().min(1),
 });
