@@ -17,7 +17,8 @@ import { timeAgo } from "../lib/format";
 import { useI18n } from "../lib/i18n";
 import { imageResetsAt, renewsText } from "../lib/limit";
 import type { Usage } from "../lib/types";
-import { cardDoc, downloadCard, hasCard, openInEditor, PipelineSteps } from "./pipeline";
+import { cardDoc, downloadCard, hasCard, openInEditor, PipelineSteps, type CardBlock, type Details, type ProductInfo } from "./pipeline";
+import { PriceFields, ProductInfoCard } from "./ProductInfoCard";
 import { SlideViewer } from "../cards/SlideViewer";
 import { DocPreview, useCards } from "../cards/common";
 import { MarketplacePicker, type MarketSpec, type StudioMode } from "./ModeCards";
@@ -28,7 +29,7 @@ type Concept = {
   model: { use: boolean; age: "adult" | "child" | "none"; description: string; pose: string; styling: string; interaction?: "wearing" | "holding" | "using" | "presenting" | "none" };
   lighting: string; camera: string; composition: string; style: string; effects: string; scenePrompt: string;
   styleFamily?: string; palette?: string; mode?: StudioMode; platform?: string;
-  colors?: string[]; productPosition?: string; listingRole?: "main" | "lifestyle" | "detail" | "feature";
+  colors?: string[]; productPosition?: string; listingRole?: "main" | "lifestyle" | "detail" | "feature"; cardInfo?: CardBlock[];
   typography?: { headline: string; font: string; placement: "top" | "bottom" | "left" | "right" | "none"; color: string; features?: string[] };
   local: Partial<Record<"title" | "summary" | "why" | "environment" | "accessories" | "model" | "photography", string>>;
 };
@@ -37,6 +38,7 @@ type Product = {
   visibleDetails: string[]; intendedUse: string; audience: string; season: string; seasonConfidence: "high" | "medium" | "low"; notVisible: string;
   local: Partial<Record<"productName" | "category" | "style" | "intendedUse" | "notVisible", string>>;
   tryon?: { wearable: boolean; slot: string; placement: string; outfit: string; reason: string; local: { placement?: string; reason?: string } };
+  info?: ProductInfo;
 };
 export type Kind = "scene" | "tryon";
 type ModelPref = "auto" | "woman" | "man";
@@ -47,7 +49,7 @@ const SLOT: Record<string, string> = {
 };
 type Config = {
   mode: "auto" | "custom"; instructions: string; quality: "low" | "medium" | "high"; ratio: "1:1" | "2:3" | "3:2"; concept: Concept | null; modelPref?: ModelPref;
-  studioMode?: StudioMode; platform?: string; tryon?: "auto" | "off";
+  studioMode?: StudioMode; platform?: string; tryon?: "auto" | "off"; details?: Details;
 };
 type Item = { id: string; generationId: string; favorite?: boolean; concept: Concept | null; instructions: string; status: string; resultUrl: string | null; resultUploadId: string | null; error: string | null; createdAt: string };
 type Project = {
@@ -104,6 +106,10 @@ function NewProject({ onCreated, platforms }: { onCreated: (id: string, limit?: 
   const [stage, setStage] = useState<"idle" | "upload" | "generate">("idle");
   const [error, setError] = useState<unknown>(null);
   const [drag, setDrag] = useState(false);
+  // optional product data (never guessed by the AI): name, price, material, size
+  const [showDetails, setShowDetails] = useState(false);
+  const [details, setDetailsState] = useState<Details>({});
+  const setDetails = (x: Partial<Details>) => setDetailsState((d) => ({ ...d, ...x }));
   useEffect(() => () => { if (photo) URL.revokeObjectURL(photo.url); }, [photo]);
   const pick = async (file?: File) => {
     if (!file) return;
@@ -118,7 +124,8 @@ function NewProject({ onCreated, platforms }: { onCreated: (id: string, limit?: 
     setStage("generate"); setError(null);
     try {
       const r = await post<{ project: Project; limitMessage: string | null; limitResetsAt: string | null }>("/scenes/projects",
-        { uploadId: photo.id, kind: "scene", studioMode: "auto", platform: platforms[platform] ? platform : "uzum", generate: 4 });
+        { uploadId: photo.id, kind: "scene", studioMode: "auto", platform: platforms[platform] ? platform : "uzum", generate: 4,
+          ...(Object.values(details).some((v) => v !== undefined && v !== "") ? { details } : {}) });
       onCreated(r.project.id, r.limitMessage ? { message: r.limitMessage, resetsAt: r.limitResetsAt } : undefined);
     } catch (e) { setError(e); setStage("idle"); }
   };
@@ -156,6 +163,22 @@ function NewProject({ onCreated, platforms }: { onCreated: (id: string, limit?: 
             <p className="text-[11px] muted">{t("4 images: the AI decides how to show the product — on a model, in hands or on its own — and designs the scenes and the cards. 4 AI images + 1 AI text request from your plan.")}</p>
           </div>
         </div>
+      </div>
+      <div className="rounded-xl border border-[var(--v-line)]">
+        <button type="button" onClick={() => setShowDetails(!showDetails)} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm font-semibold" aria-expanded={showDetails} data-testid="new-details-toggle">
+          <Plus className={cx("h-4 w-4 transition", showDetails && "rotate-45")} />{t("Product details (optional): name, price, material, size")}
+        </button>
+        {showDetails && (
+          <div className="space-y-2 border-t border-[var(--v-line)] p-3" data-testid="new-details">
+            <p className="text-xs muted">{t("The AI never guesses prices, materials or sizes from a photo. Add what you know and it appears on the cards; you can change it later.")}</p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <Field label={t("Product name")}><Input value={details.name ?? ""} maxLength={120} placeholder={t("the AI suggests one")} onChange={(e) => setDetails({ name: e.target.value || undefined })} data-testid="new-name" /></Field>
+              <Field label={t("Material / composition")}><Input value={details.material ?? ""} maxLength={120} placeholder={t("e.g. 100% cotton")} onChange={(e) => setDetails({ material: e.target.value || undefined })} data-testid="new-material" /></Field>
+            </div>
+            <PriceFields d={details} set={setDetails} />
+            <Field label={t("Size / dimensions / volume")}><Input value={details.size ?? ""} maxLength={120} placeholder={t("e.g. S–XL, 120×60 cm, 50 ml")} onChange={(e) => setDetails({ size: e.target.value || undefined })} /></Field>
+          </div>
+        )}
       </div>
       {stage === "generate" && <div data-testid="new-pipeline"><PipelineSteps active={[0, 1, 2]} done={[]} /></div>}
       {error != null && <ErrorAlert error={error} />}
@@ -419,6 +442,11 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
     onSuccess: setProject,
     onError: (e) => toast("error", errorMessage(e)),
   });
+  const saveDetails = useMutation({
+    mutationFn: (details: Details) => patch<{ project: Project }>(`/scenes/projects/${projectId}`, { details }).then((r) => r.project),
+    onSuccess: (np) => { setProject(np); toast("success", t("Saved. The cards show it now; new images use it too.")); },
+    onError: (e) => toast("error", errorMessage(e)),
+  });
   const useConcept = useMutation({
     mutationFn: (itemId: string) => post<{ project: Project }>(`/scenes/items/${itemId}/use-concept`).then((r) => r.project),
     onSuccess: (np) => { setProject(np); conceptRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); toast("success", t("This concept is the current one again.")); },
@@ -554,6 +582,7 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
       )}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[420px_minmax(0,1fr)]">
         <div className="space-y-5">
+          {market && <ProductInfoCard p={p} saving={saveDetails.isPending} onSave={(d) => saveDetails.mutate(d)} />}
           <ProductCard p={p} onScene={() => toScene.mutate()} sceneBusy={toScene.isPending} busy={analyse.isPending} onAnalyse={() => analyse.mutate(undefined)} onPhoto={(f) => analyse.mutate(f)} onMain={(id) => id !== p.uploadId && mainPhoto.mutate(id)} />
           <div ref={conceptRef}>
             <ConceptCard p={p} styles={o?.styles ?? {}} busyNew={newConcept.isPending} onNew={() => newConcept.mutate()} onPick={(id) => editConcept.mutate({ conceptId: id })}
