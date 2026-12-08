@@ -17,8 +17,9 @@ import { timeAgo } from "../lib/format";
 import { useI18n } from "../lib/i18n";
 import { imageResetsAt, renewsText } from "../lib/limit";
 import type { Usage } from "../lib/types";
-import { cardDoc, downloadCard, hasCard, openInEditor, PipelineSteps, type CardBlock, type Details, type ProductInfo } from "./pipeline";
+import { cardDoc, downloadCard, hasCard, openInEditor, PipelineSteps, type CardBlock, type Details, type DetailsView, type ProductInfo } from "./pipeline";
 import { PriceFields, ProductInfoCard } from "./ProductInfoCard";
+import { ProductDetails } from "./ProductDetails";
 import { SlideViewer } from "../cards/SlideViewer";
 import { DocPreview, useCards } from "../cards/common";
 import { MarketplacePicker, type MarketSpec, type StudioMode } from "./ModeCards";
@@ -54,6 +55,8 @@ type Config = {
 type Item = { id: string; generationId: string; favorite?: boolean; concept: Concept | null; instructions: string; status: string; resultUrl: string | null; resultUploadId: string | null; error: string | null; createdAt: string };
 type Project = {
   id: string; kind: Kind; notWearable: boolean; name: string; uploadId: string; originalUrl: string; product: Product | null; concepts?: Concept[]; config: Config; analysisError: string | null;
+  /** The detailed product information the server merged (seller data, verified data, AI findings, unknowns). */
+  details?: DetailsView;
   photos: { uploadId: string; url: string }[]; cardGroups: string[]; imageCount: number; createdAt: string; updatedAt: string; items?: Item[];
   similar?: { id: string; name: string; originalUrl: string; conceptTitle: string } | null;
 };
@@ -164,9 +167,15 @@ function NewProject({ onCreated, platforms }: { onCreated: (id: string, limit?: 
           </div>
         </div>
       </div>
+      {/* the price is the information sellers need most on a card, so its fields are always open */}
+      <div className="space-y-1.5 rounded-xl border border-[var(--v-line)] p-3" data-testid="new-price">
+        <p className="text-sm font-semibold">{t("Price (optional, shown on the cards)")}</p>
+        <PriceFields d={details} set={setDetails} />
+        <p className="text-[11px] muted">{t("The AI never guesses a price from a photo: without it the cards show the product information only.")}</p>
+      </div>
       <div className="rounded-xl border border-[var(--v-line)]">
         <button type="button" onClick={() => setShowDetails(!showDetails)} className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm font-semibold" aria-expanded={showDetails} data-testid="new-details-toggle">
-          <Plus className={cx("h-4 w-4 transition", showDetails && "rotate-45")} />{t("Product details (optional): name, price, material, size")}
+          <Plus className={cx("h-4 w-4 transition", showDetails && "rotate-45")} />{t("More details (optional): name, material, size")}
         </button>
         {showDetails && (
           <div className="space-y-2 border-t border-[var(--v-line)] p-3" data-testid="new-details">
@@ -175,7 +184,6 @@ function NewProject({ onCreated, platforms }: { onCreated: (id: string, limit?: 
               <Field label={t("Product name")}><Input value={details.name ?? ""} maxLength={120} placeholder={t("the AI suggests one")} onChange={(e) => setDetails({ name: e.target.value || undefined })} data-testid="new-name" /></Field>
               <Field label={t("Material / composition")}><Input value={details.material ?? ""} maxLength={120} placeholder={t("e.g. 100% cotton")} onChange={(e) => setDetails({ material: e.target.value || undefined })} data-testid="new-material" /></Field>
             </div>
-            <PriceFields d={details} set={setDetails} />
             <Field label={t("Size / dimensions / volume")}><Input value={details.size ?? ""} maxLength={120} placeholder={t("e.g. S–XL, 120×60 cm, 50 ml")} onChange={(e) => setDetails({ size: e.target.value || undefined })} /></Field>
           </div>
         )}
@@ -183,6 +191,22 @@ function NewProject({ onCreated, platforms }: { onCreated: (id: string, limit?: 
       {stage === "generate" && <div data-testid="new-pipeline"><PipelineSteps active={[0, 1, 2]} done={[]} /></div>}
       {error != null && <ErrorAlert error={error} />}
     </Card>
+  );
+}
+
+/** No price yet: a short form right above the results — the cards show the price as soon as it is saved. */
+function PriceBar({ details, onSave, saving }: { details: Details; onSave: (d: Details) => void; saving: boolean }) {
+  const { t } = useI18n();
+  const [d, setD] = useState<Details>({ currency: details.currency ?? "UZS", price: details.price, oldPrice: details.oldPrice });
+  return (
+    <div className="space-y-2 rounded-xl border border-amber-300/60 bg-amber-50 p-3 dark:border-amber-500/30 dark:bg-amber-500/10" data-testid="price-bar">
+      <p className="text-sm font-semibold">{t("The cards have no price")}</p>
+      <p className="text-xs muted">{t("The AI never guesses a price from a photo. Enter it here and every card shows it at once (previous price optional, for a discount).")}</p>
+      <div className="grid grid-cols-1 items-end gap-2 sm:grid-cols-[1fr_auto]">
+        <PriceFields d={d} set={(x) => setD((v) => ({ ...v, ...x }))} />
+        <Button loading={saving} disabled={!d.price} onClick={() => onSave({ ...details, ...d })} data-testid="price-bar-save">{t("Show on the cards")}</Button>
+      </div>
+    </div>
   );
 }
 
@@ -583,7 +607,7 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
       )}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[340px_minmax(0,1fr)] xl:grid-cols-[400px_minmax(0,1fr)]">
         <div className="space-y-5">
-          {market && <ProductInfoCard p={p} saving={saveDetails.isPending} onSave={(d) => saveDetails.mutate(d)} />}
+          <ProductInfoCard p={p} saving={saveDetails.isPending} onSave={(d) => saveDetails.mutate(d)} />
           <ProductCard p={p} onScene={() => toScene.mutate()} sceneBusy={toScene.isPending} busy={analyse.isPending} onAnalyse={() => analyse.mutate(undefined)} onPhoto={(f) => analyse.mutate(f)} onMain={(id) => id !== p.uploadId && mainPhoto.mutate(id)} />
           <div ref={conceptRef}>
             <ConceptCard p={p} styles={o?.styles ?? {}} busyNew={newConcept.isPending} onNew={() => newConcept.mutate()} onPick={(id) => editConcept.mutate({ conceptId: id })}
@@ -652,6 +676,7 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
               </div>
             )}
           </div>
+          {market && !p.config.details?.price && <PriceBar details={p.config.details ?? {}} saving={saveDetails.isPending} onSave={(d) => saveDetails.mutate(d)} />}
           {(generate.isPending || running) && (
             <div className="space-y-2 rounded-xl border border-[var(--v-line)] p-3" data-testid="scene-progress">
               <PipelineSteps active={generate.isPending ? [1, 2] : [3]} done={generate.isPending ? [0] : [0, 1, 2]} note={running ? `${done}/${items.length}` : undefined} />
@@ -706,6 +731,8 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
             })}
           </div>
           {items.length === 0 && <Alert tone="info">{t("Read the AI's concept on the left, keep it or give directions, and press Generate Smart Product Photos. The photos appear here and are saved in My Projects.")}</Alert>}
+          <ProductDetails p={p} saving={saveDetails.isPending} onSave={(d) => saveDetails.mutate(d)}
+            onRegenerate={() => generate.mutate()} regenerating={generate.isPending} canRegenerate={!blocked && !running && Boolean(p.product)} />
 
           {projectCards.length > 0 && (
             <div className="space-y-2" data-testid="scene-cards">
@@ -733,8 +760,8 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
             <>
               {ready[k].item && <Button variant="secondary" icon={<Star className={cx("h-4 w-4", ready[k].item!.favorite && "fill-amber-400 text-amber-400")} />} onClick={() => favorite.mutate({ id: ready[k].item!.id, favorite: !ready[k].item!.favorite })}>{t(ready[k].item!.favorite ? "Favourite" : "Mark as favourite")}</Button>}
               {ready[k].item && <Button variant="secondary" icon={<PencilLine className="h-4 w-4" />} loading={editCard.isPending} onClick={() => editCard.mutate(ready[k].item!)}>{t("Edit the card")}</Button>}
-              {asCard(ready[k].item) && <button type="button" onClick={() => saveCard(ready[k].item!)} className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-2 text-sm font-semibold text-slate-900"><Download className="h-4 w-4" />{t("Download the card")}</button>}
-              <a href={`${ready[k].src}?download=1`} className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-2 text-sm font-semibold text-slate-900"><Download className="h-4 w-4" />{t(asCard(ready[k].item) ? "Download the photo" : "Download")}</a>
+              {asCard(ready[k].item) && <button type="button" onClick={() => saveCard(ready[k].item!)} className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-2 text-sm font-semibold text-[#0f172a]"><Download className="h-4 w-4" />{t("Download the card")}</button>}
+              <a href={`${ready[k].src}?download=1`} className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-2 text-sm font-semibold text-[#0f172a]"><Download className="h-4 w-4" />{t(asCard(ready[k].item) ? "Download the photo" : "Download")}</a>
             </>
           )} />
       )}

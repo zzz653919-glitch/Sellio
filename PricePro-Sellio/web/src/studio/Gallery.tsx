@@ -103,7 +103,7 @@ export function Gallery({ favorites, onToggleFavorite, onOpen }: { favorites: Se
                   <Thumb t={x} className="transition duration-300 group-hover:scale-[1.02]" />
                 </button>
                 <div className="pointer-events-none absolute inset-0 hidden items-end justify-center gap-2 bg-gradient-to-t from-black/45 via-transparent to-transparent p-3 opacity-0 transition group-hover:opacity-100 sm:flex">
-                  <button type="button" className="pointer-events-auto inline-flex items-center gap-1 rounded-full bg-white/95 px-3 py-1.5 text-xs font-semibold text-slate-900 shadow" onClick={() => setPreview(x)}><Eye className="h-3.5 w-3.5" />{t("Preview")}</button>
+                  <button type="button" className="pointer-events-auto inline-flex items-center gap-1 rounded-full bg-white/95 px-3 py-1.5 text-xs font-semibold text-[#0f172a] shadow" onClick={() => setPreview(x)}><Eye className="h-3.5 w-3.5" />{t("Preview")}</button>
                   <button type="button" className="pointer-events-auto inline-flex items-center gap-1 rounded-full bg-[var(--v-sky)] px-3 py-1.5 text-xs font-semibold text-white shadow" onClick={() => onOpen(x.id)}><PencilLine className="h-3.5 w-3.5" />{t("Edit")}</button>
                 </div>
                 <button type="button" onClick={() => onToggleFavorite(x.id)} aria-pressed={favorites.has(x.id)} aria-label={t(favorites.has(x.id) ? "Remove from favorites" : "Add to favorites")}

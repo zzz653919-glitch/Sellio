@@ -373,7 +373,7 @@ export default function AnglesTab() {
           footer={(k) => (
             <>
               <Button variant="secondary" icon={selected.has(ready[k].id) ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />} onClick={() => toggle(ready[k].id)}>{selected.has(ready[k].id) ? t("Selected") : t("Select")}</Button>
-              <a href={`${ready[k].src}?download=1`} className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-2 text-sm font-semibold text-slate-900"><Download className="h-4 w-4" />{t("Download")}</a>
+              <a href={`${ready[k].src}?download=1`} className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3 py-2 text-sm font-semibold text-[#0f172a]"><Download className="h-4 w-4" />{t("Download")}</a>
             </>
           )} />
       )}

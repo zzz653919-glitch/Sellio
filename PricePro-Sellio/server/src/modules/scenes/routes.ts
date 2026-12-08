@@ -32,6 +32,7 @@ import { createGeneration, getGeneration } from "../studio/service.js";
 import { FAMILY_KEYS, PREMIUM_FAMILIES, recentStyles, STYLE_FAMILIES, styleBrief, type StyleFamily } from "../../services/styleEngine.js";
 import { colourName, marketSpec, marketSpecs, type MarketSpec } from "../../services/marketplaceSpecs.js";
 import { CARD_ICONS } from "../cards/routes.js";
+import { AVAILABILITY, cleanCardFacts, cleanGroup, cleanSpecs, imageFacts, productDetails, sellerFieldSchema, sellerFieldsText, SPEC_JSON, SPEC_RULES, tidySellerFields, type Availability, type CategoryGroup, type SellerField, type SpecField } from "./productSpec.js";
 
 export const scenesRouter = Router();
 scenesRouter.use(requireAuth);
@@ -67,14 +68,21 @@ export type ProductInfo = {
   facts: { label: string; value: string; sure: boolean }[];
   benefits: { text: string; icon: string }[];
   unknown: string[];
+  /** Detailed analysis (productSpec.ts): the product group, every characteristic by section with its evidence, and the card's facts. */
+  group?: CategoryGroup; specs?: SpecField[]; cardFacts?: string[];
+  /** The information was asked for with the detailed checklist (so an older analysis is completed only once). */
+  detailed?: boolean;
 };
 /** Product data the seller entered or corrected; it always wins over the AI's analysis. */
 export type Details = {
   name?: string; brand?: string; material?: string; size?: string; description?: string;
   price?: number; oldPrice?: number; currency?: (typeof CURRENCIES)[number];
   specs?: { label: string; value: string }[];
-  /** Labels of AI facts the seller removed as wrong. */
+  /** Labels (or "section:key" ids) of AI facts the seller removed as wrong. */
   hidden?: string[];
+  /** Characteristics the seller entered or corrected, by section (they replace the AI's field with the same key). */
+  fields?: SellerField[];
+  sku?: string; availability?: Availability;
 };
 export const CURRENCIES = ["UZS", "USD", "RUB", "KZT", "EUR"] as const;
 export const detailsSchema = z.object({
@@ -84,7 +92,10 @@ export const detailsSchema = z.object({
   price: z.number().positive().max(1e12).optional(), oldPrice: z.number().positive().max(1e12).optional(),
   currency: z.enum(CURRENCIES).optional(),
   specs: z.array(z.object({ label: z.string().trim().min(1).max(40), value: z.string().trim().min(1).max(80) })).max(12).optional(),
-  hidden: z.array(z.string().trim().max(60)).max(30).optional(),
+  hidden: z.array(z.string().trim().max(100)).max(60).optional(),
+  fields: z.array(sellerFieldSchema).max(80).optional(),
+  sku: z.string().trim().max(60).optional(),
+  availability: z.enum(AVAILABILITY).optional(),
 });
 /** The information blocks a card can show; the AI picks 1–3 per image so the card is never crowded. */
 export const CARD_BLOCKS = ["price", "material", "features", "benefits", "specs"] as const;
@@ -207,7 +218,12 @@ export function cleanInfo(i: Record<string, unknown>): ProductInfo {
     .map((f) => ({ label: str(f.label, 40), value: str(f.value, 80), sure: f.sure !== false && f.sure !== "false" })).filter((f) => f.label && f.value).slice(0, 10);
   const benefits = (Array.isArray(i.benefits) ? i.benefits : []).filter((b): b is Record<string, unknown> => Boolean(b) && typeof b === "object")
     .map((b) => ({ text: str(b.text, 60), icon: ICON_SET.has(String(b.icon)) ? String(b.icon) : "check" })).filter((b) => b.text).slice(0, 4);
-  return { brand: str(i.brand, 60), description: str(i.description, 1200), facts, benefits, unknown: list(i.unknown, 8, 60) };
+  const specs = cleanSpecs(i.specs);
+  if (!specs.length) return { brand: str(i.brand, 60), description: str(i.description, 1500), facts, benefits, unknown: list(i.unknown, 8, 60), ...(i.detailed === true ? { detailed: true } : {}) };
+  // the short fact list (older cards, the image prompt) comes from the detailed analysis
+  const derived = specs.filter((f) => f.value && ["general", "material", "exterior"].includes(f.section)).slice(0, 10).map((f) => ({ label: f.label, value: f.value, sure: f.evidence !== "inferred" }));
+  const unknown = [...new Set([...list(i.unknown, 8, 60), ...specs.filter((f) => !f.value).map((f) => f.label)])].slice(0, 20);
+  return { brand: str(i.brand, 60), description: str(i.description, 1500), facts: facts.length ? facts : derived, benefits, unknown, group: cleanGroup(i.group), specs, cardFacts: cleanCardFacts(i.cardFacts), ...(i.detailed === true ? { detailed: true } : {}) };
 }
 
 export function cleanTryOn(t: Record<string, unknown>): TryOn {
@@ -278,7 +294,7 @@ export function cleanConcept(raw: Record<string, unknown>, product: Product, for
 
 const DIRECTOR_SYSTEM = `You are an award-winning creative director, art director, commercial product photographer and stylist.
 First understand the product in the photo (the item being sold — not the person or background around it). Describe only what you can see; never invent brand names, materials or features.
-ACCURACY: never invent a price, discount, material, composition, dimensions, weight, volume, ingredients or technical specifications from a photo. A material or property you only guess is marked "sure": false; what the photo cannot tell goes into "info.unknown". Data the seller provides is authoritative: use it as given and never contradict or extend it.
+ACCURACY: never invent a price, discount, material, composition, dimensions, weight, volume, ingredients or technical specifications from a photo. A material or property you only guess is marked "sure": false (in "info.specs": evidence "inferred"); what the photo cannot tell stays empty and goes into "info.unknown". Data the seller provides is authoritative: use it as given and never contradict or extend it.
 Then INVENT original advertising concepts for THIS product. There is no list of backgrounds, props or seasons to choose from: imagine the scene yourself, as a top agency would for a campaign.
 Rules for every concept:
 - Every element must have a reason connected to this product's type, materials, colours, style, use and audience. Do not use a generic studio backdrop unless it truly is the best idea. Do not add flowers, snow, neon, luxury decor or a human model to products they do not suit.
@@ -330,8 +346,8 @@ CREATIVE MODE: act as an independent creative director. Invent unique advertisin
 
 const TRYON_JSON = `{"wearable": true|false, "slot": "${SLOTS.join("|")}", "placement": "exactly how and where it is worn, e.g. worn on the left wrist, dial facing out", "outfit": "complementary clothing that does not compete", "reason": "one sentence LOCAL", "onModel": true|false}`;
 
-const INFO_JSON = `{"brand": "only if a brand name or logo is clearly readable, else empty", "description": "3–5 sentences in the SELLER language for the product page: what it is, what it is made of (only if known), what makes it useful, its important characteristics, who or what it suits and its practical advantages — specific to THIS product, no generic filler, no invented facts",
-    "facts": [{"label": "4–8 characteristics: always the product type, category and colour, then what matters for this category; label in the SELLER language, chosen for this category (e.g. clothing: material, colour, style, season; shoes: type, material, sole; electronics: device type, functions; furniture: type, material, design; perfume: product type, packaging; food: product type)", "value": "", "sure": true|false}],
+const INFO_JSON = `{"brand": "only if a brand name or logo is clearly readable, else empty", "description": "4–7 sentences in the SELLER language for the product page: what it is, what it is made of (only what is visible, printed or given by the seller), its construction and design details, what makes it useful, who or what it suits and its practical advantages — specific to THIS product, no generic filler, no invented facts",
+    ${SPEC_JSON},
     "benefits": [{"text": "2–6 word advantage supported by the photo or seller data (SELLER language)", "icon": "${CARD_ICONS.join("|")}"}],
     "unknown": ["what cannot be determined from the photo, in the SELLER language (e.g. price, dimensions, exact material)"]}`;
 const PRODUCT_JSON = `"product": {"productName": "short generic name", "category": "", "subcategory": "", "productType": "", "colors": [""], "shape": "", "materials": ["only if visible or obvious"], "texture": "", "style": "",
@@ -373,7 +389,7 @@ export async function direct(userId: string, uploadId: string, opts: {
   const lang = await userLanguage(userId);
   const needProduct = !opts.product;
   // a product analysed before product information existed: ask for it now (same call)
-  const needInfo = !needProduct && !opts.product?.info;
+  const needInfo = !needProduct && !opts.product?.info?.detailed;
   const conceptLocal = CONCEPT_LOCAL.map((k) => `"${k}": ""`).join(", ");
   const productLocal = PRODUCT_LOCAL.map((k) => `"${k}": ""`).join(", ");
   const langName = LANGUAGE_NAME[lang] ?? "English";
@@ -382,6 +398,7 @@ export async function direct(userId: string, uploadId: string, opts: {
   productJson = productJson.replace(/}$/, `, "tryon": ${TRYON_JSON.replace("LOCAL", lang === "en" ? "" : `, "local": {"placement": "", "reason": ""} (in ${langName})`)}}`);
   const system = `${DIRECTOR_SYSTEM}${studioMode === "auto" ? universalRules(opts.market ?? marketSpec(undefined), opts.withMain !== false) : studioMode === "marketplace" ? marketRules(opts.market ?? marketSpec(undefined), opts.withMain !== false) : MODE_RULES[studioMode]}${tryonMode === "always" ? TRYON_RULES : tryonMode === "auto" ? PRESENT_RULES : ""}
 The SELLER language for "typography.headline" is ${langName}.
+${needProduct || needInfo ? SPEC_RULES : ""}
 Return JSON only, in English: {${needProduct ? `${productJson},\n` : needInfo ? `"productInfo": ${INFO_JSON},\n` : ""}"concepts": [${opts.count} × ${CONCEPT_JSON}]}`
     + (lang === "en" ? "" : `\nIn every concept also add "local": {${conceptLocal}} written in ${LANGUAGE_NAME[lang] ?? "English"} for the seller ("model": the person decision in one short phrase, "photography": light, camera and style in one short phrase).`);
   const parts = [
@@ -396,15 +413,17 @@ Return JSON only, in English: {${needProduct ? `${productJson},\n` : needInfo ? 
     sellerData(opts.details),
   ].filter(Boolean).join("\n");
   const raw = await completeJson<Record<string, unknown>>({
-    system, prefer: "openai", maxTokens: 2800 + 1200 * opts.count,
+    system, prefer: "openai", maxTokens: 2800 + 1200 * opts.count + (needProduct || needInfo ? 2600 : 0),
     messages: [{ role: "user", content: parts, images: [{ mime: up.mime, data: await readUpload(up) }] }],
   });
   const rawProduct = (raw.product ?? {}) as Record<string, unknown>;
   // the information object is sometimes returned next to "product" instead of inside it: keep it either way
   const rawInfo = [rawProduct.info, raw.info, raw.productInfo].find((x) => x && typeof x === "object") as Record<string, unknown> | undefined;
-  const product = opts.product
+  const fresh = opts.product
     ? (needInfo && rawInfo ? { ...opts.product, info: cleanInfo(rawInfo) } : opts.product)
     : cleanProduct({ ...rawProduct, ...(rawInfo ? { info: rawInfo } : {}) });
+  // information that came back for the detailed checklist is not asked for again
+  const product: Product = fresh.info && (needProduct || needInfo) ? { ...fresh, info: { ...fresh.info, detailed: true } } : fresh;
   const concepts = (Array.isArray(raw.concepts) ? raw.concepts : raw.concept ? [raw.concept] : [])
     .filter((c): c is Record<string, unknown> => Boolean(c) && typeof c === "object")
     .slice(0, opts.count)
@@ -428,6 +447,10 @@ export function tidyDetails(d: z.infer<typeof detailsSchema>): Details {
   if (d.price) { out.price = d.price; out.currency = d.currency ?? "UZS"; if (d.oldPrice && d.oldPrice > d.price) out.oldPrice = d.oldPrice; }
   if (d.specs?.length) out.specs = d.specs;
   if (d.hidden?.length) out.hidden = d.hidden;
+  const fields = tidySellerFields(d.fields);
+  if (fields.length) out.fields = fields;
+  if (d.sku) out.sku = d.sku;
+  if (d.availability) out.availability = d.availability;
   return out;
 }
 
@@ -436,6 +459,7 @@ export function sellerData(d: Details | undefined) {
   const facts = [
     d?.name && `name: ${d.name}`, d?.brand && `brand: ${d.brand}`, d?.material && `material: ${d.material}`, d?.size && `size / dimensions: ${d.size}`,
     ...(d?.specs ?? []).map((x) => `${x.label}: ${x.value}`),
+    ...sellerFieldsText(d),
     d?.price ? `price: ${d.price} ${d.currency ?? ""}`.trim() : "", d?.oldPrice && d.price && d.oldPrice > d.price ? `previous price: ${d.oldPrice} ${d.currency ?? ""}`.trim() : "",
     d?.description && `seller's description: ${d.description}`,
     d?.hidden?.length && `the seller marked these as wrong — do not use them: ${d.hidden.join(", ")}`,
@@ -445,10 +469,7 @@ export function sellerData(d: Details | undefined) {
 /** The seller's facts the image model must respect (material, size, brand). */
 const sellerFacts = (d: Details | undefined) => [d?.material && `material: ${d.material}`, d?.size && `size: ${d.size}`, d?.brand && `brand: ${d.brand}`].filter(Boolean).join("; ");
 /** What the analysis is sure about (type, colour…), so the image keeps the real product's look; never drawn as text. */
-const knownFacts = (p: Product, d: Details | undefined) => {
-  const hidden = new Set((d?.hidden ?? []).map((x) => x.toLowerCase()));
-  return (p.info?.facts ?? []).filter((f) => f.sure && !hidden.has(f.label.toLowerCase())).slice(0, 8).map((f) => `${f.label}: ${f.value}`).join("; ");
-};
+const knownFacts = (p: Product, d: Details | undefined) => imageFacts(productDetails(p, d));
 
 /** Stage 2 prompt: the AI's scene, wrapped in fixed product-identity rules. */
 const MODE_IMAGE: Record<"premium" | "creative", string> = {
@@ -639,7 +660,10 @@ async function serializeProject(userId: string, p: ProjectRow, full = true) {
   const count = full ? items.length : ((await get<{ n: number }>("SELECT COUNT(*) AS n FROM scene_items WHERE project_id = ?", p.id))?.n ?? 0);
   return {
     id: p.id, kind: p.kind, name: p.name, uploadId: p.upload_id, originalUrl: `/api/files/${p.upload_id}`,
-    product: s?.product ?? null, notWearable: p.kind === "tryon" && s?.product?.tryon?.wearable === false, concepts: full ? s?.concepts ?? [] : undefined, config,
+    product: s?.product ?? null,
+    /** The detailed product information in force (seller data + verified + what the AI could support, with sources). */
+    details: productDetails(s?.product ?? null, config.details, await userLanguage(userId)),
+    notWearable: p.kind === "tryon" && s?.product?.tryon?.wearable === false, concepts: full ? s?.concepts ?? [] : undefined, config,
     analysisError: typeof settings.analysisError === "string" ? settings.analysisError : null,
     photos: Array.isArray(settings.photos) ? (settings.photos as string[]).map((id) => ({ uploadId: id, url: `/api/files/${id}` })) : [],
     cardGroups: Array.isArray(settings.cardGroups) ? settings.cardGroups : [],

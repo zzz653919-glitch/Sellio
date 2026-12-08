@@ -36,18 +36,37 @@ export function PipelineSteps({ active, done, note }: { active: number[]; done: 
 type Typo = { headline: string; font: string; placement: "top" | "bottom" | "left" | "right" | "none"; color: string; features?: string[] };
 export type CardBlock = "price" | "material" | "features" | "benefits" | "specs";
 export type ItemLike = { id: string; resultUrl: string | null; resultUploadId: string | null; concept: { title: string; mode?: string; platform?: string; listingRole?: string; cardInfo?: CardBlock[]; local?: { title?: string }; typography?: Typo } | null };
-export type ProductInfo = { brand: string; description: string; facts: { label: string; value: string; sure: boolean }[]; benefits: { text: string; icon: string }[]; unknown: string[] };
+export type ProductInfo = { brand: string; description: string; facts: { label: string; value: string; sure: boolean }[]; benefits: { text: string; icon: string }[]; unknown: string[]; group?: string; specs?: AiSpec[]; cardFacts?: string[] };
 export type Details = {
   name?: string; brand?: string; material?: string; size?: string; description?: string;
   price?: number; oldPrice?: number; currency?: Currency; specs?: { label: string; value: string }[]; hidden?: string[];
+  /** Characteristics the seller entered or corrected, by section. */
+  fields?: SellerField[]; sku?: string; availability?: Availability;
 };
+export const SPEC_SECTIONS = ["general", "material", "internal", "exterior", "technical", "dimensions", "pricing", "benefits", "extra"] as const;
+export type SpecSection = (typeof SPEC_SECTIONS)[number];
+export type Availability = "in_stock" | "out_of_stock" | "preorder" | "limited";
+export type SellerField = { section: SpecSection; key?: string; label: string; value: string };
+/** Where a characteristic comes from (server: productSpec.ts). */
+export type SpecSource = "ai" | "seller" | "verified" | "unknown";
+export type ViewField = { id: string; section: SpecSection; key: string; label: string; value: string; source: SpecSource; evidence?: "visible" | "printed" | "inferred"; sure: boolean };
+/** The detailed product information the server merged: seller data, verified data and what the AI could support. */
+export type DetailsView = {
+  analysed: boolean; detailed: boolean; group: string;
+  name: { value: string; source: SpecSource }; brand: { value: string; source: SpecSource } | null; description: { value: string; source: SpecSource } | null;
+  pricing: { price?: number; oldPrice?: number; currency: Currency; discount?: number; sku?: string; availability?: Availability };
+  sections: { id: SpecSection; fields: ViewField[] }[]; cardFacts: ViewField[]; benefits: { text: string; icon: string }[];
+};
+type AiSpec = { section: SpecSection; key: string; label: string; value: string; source: string; evidence?: string };
 export type Currency = "UZS" | "USD" | "RUB" | "KZT" | "EUR";
-export type ProjectLike = { id: string; name: string; config: { studioMode?: string; platform?: string; details?: Details };
+export type ProjectLike = { id: string; name: string; config: { studioMode?: string; platform?: string; details?: Details }; details?: DetailsView;
   product: { productName: string; category?: string; productType?: string; colors?: string[]; materials?: string[]; style?: string; intendedUse?: string; season?: string; seasonConfidence?: string;
     local?: { productName?: string; category?: string; productType?: string; colors?: string; style?: string; intendedUse?: string }; info?: ProductInfo } | null };
 
 /** Where a piece of product information comes from. */
-export type Source = "seller" | "image" | "guess";
+export type Source = "seller" | "image" | "guess" | "verified";
+/** A merged characteristic as a fact with its source (an AI guess stays "guess"). */
+export const factOf = (f: ViewField): Fact => ({ label: f.label, value: f.value, source: f.source === "seller" ? "seller" : f.source === "verified" ? "verified" : f.sure ? "image" : "guess" });
 export type Fact = { label: string; value: string; source: Source };
 /** "250 000 so'm", "$19.90", "1 200 ₽" … */
 export function formatPrice(n: number, cur: Currency = "UZS", lang = "uz") {
@@ -66,6 +85,7 @@ const MATERIAL = /^(material|materiallar|mato|tarkib|material|материал|�
  * guessed are kept apart and never shown on a card as facts), without what the seller removed as wrong.
  */
 export function productInfo(p: ProjectLike) {
+  if (p.details) return fromView(p, p.details);
   const d = p.config.details ?? {};
   const lang = typeof document !== "undefined" ? document.documentElement.lang || "uz" : "uz";
   const SIZE = lang === "ru" ? "Размер" : lang === "en" ? "Size" : "O'lcham";
@@ -106,7 +126,7 @@ export function productInfo(p: ProjectLike) {
     discount: price && oldPrice ? Math.round(((oldPrice - price) / oldPrice) * 100) : undefined,
     material, facts, benefits: info?.benefits ?? [],
     /** "Perfume · Beauty" — what the product is, for a small label under the name. */
-    kind: [aiFacts.find((f) => TYPE.test(f.label))?.value || pr?.local?.productType || pr?.productType, pr?.local?.category || pr?.category].filter((x, i, a) => x && x !== "Other" && a.indexOf(x) === i).slice(0, 2).join(" · "),
+    kind: [pr?.local?.productType || aiFacts.find((f) => TYPE.test(f.label))?.value || pr?.productType, pr?.local?.category || pr?.category].filter((x, i, a) => x && x !== "Other" && a.indexOf(x) === i).slice(0, 2).join(" · "),
     // what the seller has since provided is no longer "unknown"
     unknown: (info?.unknown ?? []).filter((u) => !(
       (price && /narx|price|цена|стоим/i.test(u))
@@ -115,6 +135,26 @@ export function productInfo(p: ProjectLike) {
       || (d.brand && /brand|brend|бренд/i.test(u))
       || (d.specs ?? []).some((x) => u.toLowerCase().includes(x.label.toLowerCase()) || x.label.toLowerCase().includes(u.toLowerCase().split(/[\s(]/)[0]))
     )),
+  };
+}
+/** productInfo() from the server's merged view (the same data the image prompts use). */
+function fromView(p: ProjectLike, v: DetailsView) {
+  const all = v.sections.flatMap((s) => s.fields);
+  const facts = all.filter((f) => f.value).map(factOf);
+  const pr = p.product;
+  const typeField = all.find((f) => f.key === "product_type" && f.value);
+  const material = all.find((f) => f.section === "material" && f.value && f.sure)?.value;
+  const src = (s: SpecSource): Source => (s === "seller" ? "seller" : s === "verified" ? "verified" : "image");
+  return {
+    name: v.name.value || p.name, nameSource: src(v.name.source),
+    brand: v.brand?.value ?? "", brandSource: src(v.brand?.source ?? "ai"),
+    description: v.description?.value ?? "", descriptionSource: src(v.description?.source ?? "ai"),
+    price: v.pricing.price, oldPrice: v.pricing.oldPrice, currency: v.pricing.currency, discount: v.pricing.discount,
+    material, facts, benefits: v.benefits,
+    /** The 3–6 facts the AI chose for the cards (never guesses), topped up with the seller's data. */
+    cardFacts: v.cardFacts.map(factOf),
+    kind: [typeField?.value || pr?.local?.productType || pr?.productType, pr?.local?.category || pr?.category].filter((x, i, a) => x && x !== "Other" && a.indexOf(x) === i).slice(0, 2).join(" · "),
+    unknown: all.filter((f) => !f.value).map((f) => f.label),
   };
 }
 type Spec = { label: string; size: string };
@@ -243,6 +283,8 @@ function infoBlocks(it: ItemLike, p: ProjectLike, ty: Typo, lang: string): El[] 
   // main card (the material first), a longer specification list on the feature card
   const benefitRows = info.benefits.slice(0, 3).map((b) => ({ icon: b.icon, text: b.text }));
   const factRows = (n: number) => {
+    // the AI chose the card's facts from the detailed analysis (3–6, only facts): use them in its order
+    if ("cardFacts" in info && info.cardFacts?.length) return info.cardFacts.filter((f) => !(info.kind && info.kind.includes(f.value))).slice(0, n).map((f) => ({ icon: factIcon(f.label), text: `${f.label}: ${f.value}` }));
     const mat = known.find((f) => MATERIAL.test(f.label) || f.label === "Material" || f.label === "Материал");
     const rest = known.filter((f) => f !== mat && !(info.kind && info.kind.includes(f.value)));
     return [...(mat ? [mat] : []), ...rest].slice(0, n).map((f) => ({ icon: factIcon(f.label), text: `${f.label}: ${f.value}` }));

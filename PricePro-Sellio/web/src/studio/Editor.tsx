@@ -234,7 +234,7 @@ function Stage({ doc, selected, onSelect, set, commit, tick, onEditText, onRepla
             ))}
             {sel.type === "image" && !parseIcon(sel.src) && (
               <button type="button" data-testid="replace-image" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); onReplaceImage(sel.id); }}
-                className="absolute left-1/2 top-1/2 inline-flex -translate-x-1/2 -translate-y-1/2 items-center gap-1.5 whitespace-nowrap rounded-full bg-white/95 px-3 py-1.5 text-xs font-bold text-slate-900 shadow-lg ring-1 ring-black/10 hover:bg-white">
+                className="absolute left-1/2 top-1/2 inline-flex -translate-x-1/2 -translate-y-1/2 items-center gap-1.5 whitespace-nowrap rounded-full bg-white/95 px-3 py-1.5 text-xs font-bold text-[#0f172a] shadow-lg ring-1 ring-black/10 hover:bg-white">
                 <Upload className="h-3.5 w-3.5" />{replaceLabel}
               </button>
             )}
@@ -363,17 +363,26 @@ function ShapeProps({ e, upd }: { e: ShapeEl; upd: (p: Partial<ShapeEl>, merge?:
   );
 }
 
+/** Whether a colour is too light for an icon on a white tile (relative luminance). */
+function isLight(c: string) {
+  const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(c.trim());
+  if (!m) return false;
+  const h = m[1].length === 3 ? m[1].split("").map((x) => x + x).join("") : m[1];
+  const [r, g, b] = [0, 2, 4].map((i) => { const v = parseInt(h.slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.6;
+}
+
 // ------------------------------------------------------------------ editor
 type Tab = "content" | "element" | "add" | "layers" | "extra";
 /** Grid of icons to choose from. */
-function IconGrid({ color, onPick, current }: { color: string; onPick: (name: string) => void; current?: string }) {
+function IconGrid({ color, onPick, current, preview }: { color: string; onPick: (name: string) => void; current?: string; preview?: string }) {
   const { t } = useI18n();
   return (
     <div className="grid grid-cols-6 gap-1.5" data-testid="icon-grid">
       {ICON_NAMES.map((n) => (
         <button key={n} type="button" title={n} aria-label={`${t("Icon")}: ${n}`} onClick={() => onPick(n)}
-          className={cx("grid aspect-square place-items-center rounded-lg border bg-white p-1.5 hover:border-[var(--v-sky)] dark:bg-slate-100", n === current ? "border-[var(--v-sky)] ring-2 ring-[var(--v-sky)]/30" : "border-[var(--v-line)]")}>
-          <img src={sourceUrl(iconSrc(n, color)) ?? ""} alt="" className="h-full w-full" draggable={false} />
+          className={cx("grid aspect-square place-items-center rounded-lg border bg-[#ffffff] p-1.5 hover:border-[var(--v-sky)]", n === current ? "border-[var(--v-sky)] ring-2 ring-[var(--v-sky)]/30" : "border-[var(--v-line)]")}>
+          <img src={sourceUrl(iconSrc(n, preview ?? color)) ?? ""} alt="" className="h-full w-full" draggable={false} />
         </button>
       ))}
     </div>
@@ -387,7 +396,7 @@ function IconProps({ e, upd }: { e: ImageEl; upd: (p: Partial<ImageEl>, merge?: 
     <Section title={t("Icon")}>
       <ColorInput label={t("Icon colour")} value={ic.color} onChange={(v) => upd({ src: iconSrc(ic.name, v) }, `icon:${e.id}`)} />
       <p className="text-[11px] font-semibold muted">{t("Choose another icon")}</p>
-      <IconGrid color={ic.color} current={ic.name} onPick={(n) => upd({ src: iconSrc(n, ic.color) })} />
+      <IconGrid color={ic.color} preview={isLight(ic.color) ? "#334155" : undefined} current={ic.name} onPick={(n) => upd({ src: iconSrc(n, ic.color) })} />
     </Section>
   );
 }
@@ -577,8 +586,6 @@ export default function Editor({ templateId = "", photo, onBack, favorite = fals
     { v: "content", label: t("Content") }, { v: "element", label: sel ? t("Selected") : t("Background") }, { v: "add", label: t("Add") }, { v: "layers", label: t("Layers") },
   ];
   const catLabel = def ? CATEGORIES.find((c) => c.key === def.category)?.label ?? "" : "";
-  const accent = texts.find((x) => x.role === "headline")?.color ?? "#2563eb";
-  const iconColor = /^#f{3,6}$/i.test(accent) ? "#2563eb" : accent;
 
   return (
     <div className="space-y-4" data-testid="editor">
@@ -745,9 +752,6 @@ export default function Editor({ templateId = "", photo, onBack, favorite = fals
               </Section>
               <Section title={t("Picture")}>
                 <Button size="sm" className="w-full" variant="secondary" icon={<ImagePlus className="h-4 w-4" />} onClick={() => pickFile("new")}>{t("Upload a picture")}</Button>
-              </Section>
-              <Section title={t("Icons")}>
-                <IconGrid color={iconColor} onPick={(n) => add({ id: newId(), type: "image", src: iconSrc(n, iconColor), x: 0.44, y: 0.44, w: 0.1, h: 0.1 * doc.w / doc.h, fit: "contain", shadow: false, name: "Icon" })} />
               </Section>
               <Section title={t("Shapes and decorations")}>
                 <div className="grid grid-cols-3 gap-2">
