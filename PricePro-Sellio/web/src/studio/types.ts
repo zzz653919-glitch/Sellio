@@ -72,7 +72,9 @@ export type ImageEl = Base & {
 
 export type ShapeKind =
   | "rect" | "circle" | "ring" | "triangle" | "star" | "burst" | "diamond" | "arch" | "blob"
-  | "line" | "dots" | "stripes" | "wave" | "sparkle" | "heart" | "halfcircle" | "plus" | "arrow";
+  | "line" | "dots" | "stripes" | "wave" | "sparkle" | "heart" | "halfcircle" | "plus" | "arrow"
+  /** A label line drawn corner to corner across its box (flipX / flipY choose the diagonal); "dot" marks its end. */
+  | "connector";
 export type ShapeEl = Base & {
   type: "shape";
   shape: ShapeKind;
@@ -85,6 +87,10 @@ export type ShapeEl = Base & {
   /** Keep a 1:1 aspect (circles, stars) inside the box in every format. */
   keep?: boolean;
   blur?: number;
+  /** Connector: start at the right (flipX) / bottom (flipY) corner instead of the left / top one. */
+  flipX?: boolean; flipY?: boolean;
+  /** Connector: a dot on the component end (the end corner) and on the label end (the start corner). */
+  dot?: boolean; startDot?: boolean;
 };
 
 export type El = TextEl | ImageEl | ShapeEl;

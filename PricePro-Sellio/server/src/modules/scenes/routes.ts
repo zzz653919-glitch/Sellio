@@ -32,6 +32,7 @@ import { createGeneration, getGeneration } from "../studio/service.js";
 import { FAMILY_KEYS, PREMIUM_FAMILIES, recentStyles, STYLE_FAMILIES, styleBrief, type StyleFamily } from "../../services/styleEngine.js";
 import { colourName, marketSpec, marketSpecs, type MarketSpec } from "../../services/marketplaceSpecs.js";
 import { CARD_ICONS } from "../cards/routes.js";
+import { buildInfographicPrompt, cleanLocate, cleanPlan, LOCATE_SYSTEM, locateTargets, locateText, planSystem, planText, type Infographic, type InfoCard } from "./infographic.js";
 import { AVAILABILITY, cleanCardFacts, cleanGroup, cleanSpecs, imageFacts, productDetails, sellerFieldSchema, sellerFieldsText, SPEC_JSON, SPEC_RULES, tidySellerFields, type Availability, type CategoryGroup, type SellerField, type SpecField } from "./productSpec.js";
 
 export const scenesRouter = Router();
@@ -667,6 +668,8 @@ async function serializeProject(userId: string, p: ProjectRow, full = true) {
     analysisError: typeof settings.analysisError === "string" ? settings.analysisError : null,
     photos: Array.isArray(settings.photos) ? (settings.photos as string[]).map((id) => ({ uploadId: id, url: `/api/files/${id}` })) : [],
     cardGroups: Array.isArray(settings.cardGroups) ? settings.cardGroups : [],
+    /** The detailed infographic card set (plan, pictures, located labels). */
+    infographic: full ? await serializeInfographic(userId, (settings.infographic ?? null) as Infographic | null) : undefined,
     imageCount: count, createdAt: p.created_at, updatedAt: p.updated_at,
     items: full ? await Promise.all(items.map((i) => serializeItem(userId, i))) : undefined,
     similar: full ? await findSimilar(userId, p) : undefined,
@@ -1096,6 +1099,191 @@ scenesRouter.delete("/items/:id", async (req, res) => {
   const i = await ownedItem(user.id, param(req, "id"));
   await run("DELETE FROM scene_items WHERE id = ?", i.id);
   res.json({ ok: true });
+});
+
+// ---------------------------------------------------------------- detailed infographic card sets
+const infographicOf = (p: ProjectRow) => (safeJson<Record<string, unknown>>(p.settings_json, {}).infographic ?? null) as Infographic | null;
+async function saveInfographic(p: ProjectRow, ig: Infographic | null) {
+  const settings = safeJson<Record<string, unknown>>(p.settings_json, {});
+  if (ig) settings.infographic = { ...ig, updatedAt: nowIso() }; else delete settings.infographic;
+  await run("UPDATE scene_projects SET settings_json = ?, updated_at = ? WHERE id = ?", JSON.stringify(settings), nowIso(), p.id);
+}
+/** Each card with the state of its picture. */
+async function serializeInfographic(userId: string, ig: Infographic | null) {
+  if (!ig) return null;
+  return {
+    ...ig,
+    cards: await Promise.all(ig.cards.map(async (c) => {
+      let image: { status: string; resultUrl: string | null; resultUploadId: string | null; error: string | null } = { status: "not_started", resultUrl: null, resultUploadId: null, error: null };
+      if (c.generationId) {
+        try { const g = await getGeneration(userId, c.generationId); image = { status: g.status, resultUrl: g.resultUrl, resultUploadId: g.resultUploadId, error: g.error }; }
+        catch { image = { status: "failed", resultUrl: null, resultUploadId: null, error: "The image was deleted" }; }
+      }
+      return { ...c, image };
+    })),
+  };
+}
+const sizeOfSpec = (s: string) => { const m = /(\d+)\D+(\d+)/.exec(s); return m ? { w: Number(m[1]), h: Number(m[2]) } : { w: 1080, h: 1080 }; };
+
+/** One AI image for a card (counted in the plan; a failed one is given back). */
+async function startInfographicImage(userId: string, p: ProjectRow, product: Product, card: InfoCard, ig: Infographic, details: Details | undefined) {
+  const spec = marketSpec(ig.platform);
+  const view = productDetails(product, details, await userLanguage(userId));
+  const g = await createGeneration(userId, {
+    uploadId: p.upload_id, productName: view.name.value || product.productName, category: "Other", style: "auto", background: "auto",
+    settings: {
+      size: ig.ratio === "1:1" ? "square" : "portrait", cropRatio: ig.ratio !== "1:1" && ig.ratio !== "2:3" ? ig.ratio : undefined, quality: ig.quality, lighting: "soft",
+      instructions: `Infographic · ${card.type} · ${card.title}`, customPrompt: buildInfographicPrompt(product, card, view, spec),
+    },
+  });
+  return g.id as string;
+}
+const limitOf = (err: unknown) => (err instanceof AppError && err.code === "LIMIT_REACHED"
+  ? { message: err.message, resetsAt: (err.details as { resetsAt?: string } | undefined)?.resetsAt ?? null } : null);
+
+/**
+ * Plan the infographic set (one AI text request: the vision model designs the cards from the photo and the
+ * product data) and start one AI image per card. A new set replaces the previous plan; saved cards stay in
+ * My Projects.
+ */
+scenesRouter.post("/projects/:id/infographic", requireVerified, serviceLimiter, async (req, res) => {
+  const user = currentUser(req);
+  const p = await ownedProject(user.id, param(req, "id"));
+  const b = parseBody(req, z.object({ max: z.number().int().min(3).max(6).default(6), quality: z.enum(["low", "medium", "high"]).optional() }));
+  const s = stored(p);
+  if (!s) throw badRequest("The product has not been analysed yet. Press Analyse again.");
+  if (!features.llm) throw notConfigured("llm", "AI image analysis is not connected on this server. An administrator must set OPENAI_API_KEY.");
+  await assertWithinLimit(user.id, "ai");
+  const cfg = configOf(p);
+  const lang = await userLanguage(user.id);
+  const spec = marketSpec(cfg.platform);
+  const view = productDetails(s.product, cfg.details, lang);
+  const up = await getOwnedUpload(user.id, p.upload_id);
+  const raw = await completeJson<Record<string, unknown>>({
+    system: await planSystem(LANGUAGE_NAME[lang] ?? "English", spec, b.max), prefer: "openai", maxTokens: 6500,
+    messages: [{ role: "user", content: planText(view, s.product, spec), images: [{ mime: up.mime, data: await readUpload(up) }] }],
+  });
+  const plan = await cleanPlan(raw, view, { max: b.max, modelPhotos: spec.modelPhotos, kids: s.product.audience === "kids" || s.product.audience === "baby" });
+  if (!plan.cards.length) throw new AppError(502, "UPSTREAM_ERROR", "The AI returned no usable infographic plan. Try again.", { service: "llm" });
+  await recordAiRequest(user.id, "infographic_plan");
+  const now = nowIso();
+  const ig: Infographic = { id: newId(), createdAt: now, updatedAt: now, platform: cfg.platform ?? "uzum", ratio: spec.ratio, size: sizeOfSpec(spec.size), quality: b.quality ?? cfg.quality, ...plan };
+  let limit: ReturnType<typeof limitOf> = null;
+  for (const card of ig.cards) {
+    try { card.generationId = await startInfographicImage(user.id, p, s.product, card, ig, cfg.details); }
+    catch (err) { limit = limitOf(err); if (!limit) throw err; break; } // the plan is kept: the rest can be made later
+  }
+  await saveInfographic(p, ig);
+  await run("UPDATE projects SET updated_at = ? WHERE user_id = ? AND type = ? AND ref_id = ?", nowIso(), user.id, PROJECT_TYPE[p.kind], p.id);
+  res.status(201).json({ project: await serializeProject(user.id, await ownedProject(user.id, p.id)), limitMessage: limit?.message ?? null, limitResetsAt: limit?.resetsAt ?? null });
+});
+
+async function infographicCard(userId: string, projectId: string, cardId: string) {
+  const p = await ownedProject(userId, projectId);
+  const ig = infographicOf(p);
+  const card = ig?.cards.find((c) => c.id === cardId);
+  if (!ig || !card) throw notFound("Card not found");
+  return { p, ig, card };
+}
+
+/** A new picture for one card (same design; its labels are located again). */
+scenesRouter.post("/projects/:id/infographic/cards/:cardId/regenerate", requireVerified, serviceLimiter, async (req, res) => {
+  const user = currentUser(req);
+  const { p, ig, card } = await infographicCard(user.id, param(req, "id"), param(req, "cardId"));
+  const s = stored(p);
+  if (!s) throw badRequest("The product has not been analysed yet. Press Analyse again.");
+  const generationId = await startInfographicImage(user.id, p, s.product, card, ig, configOf(p).details);
+  // the saved copy stays in My Projects as the earlier version; the new picture is saved as a new card
+  const reset = { ...card, generationId, savedCardId: undefined, located: false, productBox: null, callouts: card.callouts.map((k) => ({ ...k, point: null, box: null })), closeups: card.closeups.map((k) => ({ ...k, box: null })) };
+  await saveInfographic(p, { ...ig, cards: ig.cards.map((c) => (c.id === card.id ? reset : c)) });
+  res.status(202).json({ project: await serializeProject(user.id, await ownedProject(user.id, p.id)) });
+});
+
+/**
+ * Find the labelled parts in the finished pictures (one AI text request for all of them), so every connector
+ * line ends on its component. Parts that are not found get a numbered label without a line.
+ */
+scenesRouter.post("/projects/:id/infographic/locate", requireVerified, serviceLimiter, async (req, res) => {
+  const user = currentUser(req);
+  const p = await ownedProject(user.id, param(req, "id"));
+  const ig = infographicOf(p);
+  if (!ig) throw badRequest("Create the infographic set first.");
+  const ready: { card: InfoCard; uploadId: string }[] = [];
+  for (const c of ig.cards) {
+    if (c.located || !c.generationId) continue;
+    try { const g = await getGeneration(user.id, c.generationId); if (g.status === "succeeded" && g.resultUploadId) ready.push({ card: c, uploadId: g.resultUploadId }); } catch { /* deleted */ }
+  }
+  if (ready.length) {
+    if (!features.llm) throw notConfigured("llm", "AI image analysis is not connected on this server. An administrator must set OPENAI_API_KEY.");
+    await assertWithinLimit(user.id, "ai");
+    let located: InfoCard[] | null = null;
+    try {
+      const images = await Promise.all(ready.map(async (r) => { const u = await getOwnedUpload(user.id, r.uploadId); return { mime: u.mime, data: await readUpload(u) }; }));
+      const raw = await completeJson<Record<string, unknown>>({
+        system: LOCATE_SYSTEM, prefer: "openai", maxTokens: 400 + 260 * ready.reduce((n, r) => n + 1 + locateTargets(r.card).length, 0),
+        messages: [{ role: "user", content: locateText(ready.map((r) => r.card)), images }],
+      });
+      located = cleanLocate(raw, ready.map((r) => r.card));
+      await recordAiRequest(user.id, "infographic_locate");
+    } catch (err) {
+      if (err instanceof AppError && (err.code === "LIMIT_REACHED" || err.code === "SERVICE_NOT_CONFIGURED")) throw err;
+      await saveInfographic(p, { ...ig, locateError: err instanceof Error ? err.message : "The labels could not be placed." });
+      return res.json({ project: await serializeProject(user.id, await ownedProject(user.id, p.id)) });
+    }
+    // the set may have changed meanwhile (a card regenerated): only matching pictures are updated
+    const fresh = infographicOf(await ownedProject(user.id, p.id)) ?? ig;
+    const byId = new Map(located.map((c, i) => [c.id, { c, gen: ready[i].card.generationId }]));
+    await saveInfographic(await ownedProject(user.id, p.id), { ...fresh, locateError: undefined, cards: fresh.cards.map((c) => { const l = byId.get(c.id); return l && l.gen === c.generationId ? l.c : c; }) });
+  }
+  res.json({ project: await serializeProject(user.id, await ownedProject(user.id, p.id)) });
+});
+
+const calloutEdit = z.object({ id: z.string().max(40), label: z.string().trim().max(60), detail: z.string().trim().max(120) });
+/** Reorder the cards, correct their texts, or link the saved, editable cards (My Projects). */
+scenesRouter.patch("/projects/:id/infographic", async (req, res) => {
+  const user = currentUser(req);
+  const p = await ownedProject(user.id, param(req, "id"));
+  const ig = infographicOf(p);
+  if (!ig) throw badRequest("Create the infographic set first.");
+  const b = parseBody(req, z.object({
+    order: z.array(z.string().max(40)).max(12).optional(),
+    cards: z.array(z.object({ id: z.string().max(40), title: z.string().trim().max(80).optional(), subtitle: z.string().trim().max(160).optional(), savedCardId: z.uuid().nullable().optional(), callouts: z.array(calloutEdit).max(8).optional() })).max(12).optional(),
+    groupId: z.uuid().nullable().optional(),
+  }));
+  let cards = ig.cards;
+  if (b.order) {
+    if (b.order.length !== cards.length || !cards.every((c) => b.order!.includes(c.id))) throw badRequest("The order must list every card once.");
+    cards = b.order.map((id) => cards.find((c) => c.id === id)!);
+  }
+  for (const e of b.cards ?? []) {
+    const i = cards.findIndex((c) => c.id === e.id);
+    if (i < 0) throw badRequest("This card is not part of the set.");
+    const c = cards[i];
+    cards[i] = {
+      ...c, ...(e.title !== undefined ? { title: e.title || c.title } : {}), ...(e.subtitle !== undefined ? { subtitle: e.subtitle } : {}),
+      ...(e.savedCardId !== undefined ? { savedCardId: e.savedCardId ?? undefined } : {}),
+      // the seller's wording replaces the AI's; a corrected callout counts as the seller's information
+      ...(e.callouts ? { callouts: c.callouts.map((k) => { const x = e.callouts!.find((y) => y.id === k.id); return x ? { ...k, label: x.label || k.label, detail: x.detail, source: x.label !== k.label || x.detail !== k.detail ? "seller" as const : k.source } : k; }) } : {}),
+    };
+  }
+  if (b.groupId !== undefined) {
+    if (b.groupId && !(await get("SELECT 1 FROM product_cards WHERE user_id = ? AND group_id = ? LIMIT 1", user.id, b.groupId))) throw notFound("Card set not found");
+    if (b.groupId) {
+      const settings = safeJson<Record<string, unknown>>(p.settings_json, {});
+      const groups = Array.isArray(settings.cardGroups) ? settings.cardGroups as string[] : [];
+      if (!groups.includes(b.groupId)) { settings.cardGroups = [...groups, b.groupId]; await run("UPDATE scene_projects SET settings_json = ? WHERE id = ?", JSON.stringify(settings), p.id); }
+    }
+  }
+  await saveInfographic(await ownedProject(user.id, p.id), { ...ig, cards, ...(b.groupId !== undefined ? { groupId: b.groupId ?? undefined } : {}) });
+  res.json({ project: await serializeProject(user.id, await ownedProject(user.id, p.id)) });
+});
+
+/** Remove one card from the set (a saved copy in My Projects is kept). */
+scenesRouter.delete("/projects/:id/infographic/cards/:cardId", async (req, res) => {
+  const user = currentUser(req);
+  const { p, ig, card } = await infographicCard(user.id, param(req, "id"), param(req, "cardId"));
+  await saveInfographic(p, ig.cards.length > 1 ? { ...ig, cards: ig.cards.filter((c) => c.id !== card.id) } : null);
+  res.json({ project: await serializeProject(user.id, await ownedProject(user.id, p.id)) });
 });
 
 /** For My Projects. */

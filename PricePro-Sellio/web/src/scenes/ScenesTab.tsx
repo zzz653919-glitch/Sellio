@@ -20,6 +20,8 @@ import type { Usage } from "../lib/types";
 import { cardDoc, downloadCard, hasCard, openInEditor, PipelineSteps, type CardBlock, type Details, type DetailsView, type ProductInfo } from "./pipeline";
 import { PriceFields, ProductInfoCard } from "./ProductInfoCard";
 import { ProductDetails } from "./ProductDetails";
+import { InfographicPanel } from "./InfographicPanel";
+import { pendingImage, type InfographicSet } from "./infographic";
 import { SlideViewer } from "../cards/SlideViewer";
 import { DocPreview, useCards } from "../cards/common";
 import { MarketplacePicker, type MarketSpec, type StudioMode } from "./ModeCards";
@@ -57,6 +59,8 @@ type Project = {
   id: string; kind: Kind; notWearable: boolean; name: string; uploadId: string; originalUrl: string; product: Product | null; concepts?: Concept[]; config: Config; analysisError: string | null;
   /** The detailed product information the server merged (seller data, verified data, AI findings, unknowns). */
   details?: DetailsView;
+  /** The detailed infographic card set (plan, pictures, located labels). */
+  infographic?: InfographicSet | null;
   photos: { uploadId: string; url: string }[]; cardGroups: string[]; imageCount: number; createdAt: string; updatedAt: string; items?: Item[];
   similar?: { id: string; name: string; originalUrl: string; conceptTitle: string } | null;
 };
@@ -393,7 +397,7 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
   const project = useQuery({
     queryKey: ["scene-project", projectId], enabled: Boolean(projectId),
     queryFn: () => get<{ project: Project }>(`/scenes/projects/${projectId}`).then((r) => r.project),
-    refetchInterval: (q) => ((q.state.data?.items ?? []).some(pending) ? 2500 : false),
+    refetchInterval: (q) => ((q.state.data?.items ?? []).some(pending) || (q.state.data?.infographic?.cards ?? []).some(pendingImage) ? 2500 : false),
   });
   const sub = useQuery({ queryKey: ["subscription"], queryFn: () => get<{ usage: Usage }>("/subscription"), staleTime: 10_000 });
   const cards = useCards();
@@ -731,6 +735,7 @@ export default function ScenesTab({ kind = "scene" }: { kind?: Kind }) {
             })}
           </div>
           {items.length === 0 && <Alert tone="info">{t("Read the AI's concept on the left, keep it or give directions, and press Generate Smart Product Photos. The photos appear here and are saved in My Projects.")}</Alert>}
+          {!tryon && <InfographicPanel p={p} onProject={(np) => setProject(np as Project)} blocked={blocked} imagesLeft={left} />}
           <ProductDetails p={p} saving={saveDetails.isPending} onSave={(d) => saveDetails.mutate(d)}
             onRegenerate={() => generate.mutate()} regenerating={generate.isPending} canRegenerate={!blocked && !running && Boolean(p.product)} />
 

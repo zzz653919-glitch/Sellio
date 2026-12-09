@@ -191,6 +191,21 @@ function drawShape(ctx: Ctx, e: ShapeEl, b: { x: number; y: number; w: number; h
       }
       ctx.lineTo(x + w, y + h); ctx.lineTo(x, y + h); ctx.closePath(); doFill(); break;
     }
+    case "connector": {
+      // from the label (start corner) to the component (opposite corner)
+      const sx = e.flipX ? x + w : x, sy = e.flipY ? y + h : y, ex = e.flipX ? x : x + w, ey = e.flipY ? y : y + h;
+      const col = typeof e.fill === "string" ? e.fill : fill;
+      ctx.strokeStyle = col; ctx.lineWidth = Math.max(1, (e.strokeW ?? 3) * u); ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
+      ctx.fillStyle = col;
+      const r = Math.max(2, (e.strokeW ?? 3) * u * 2.4);
+      if (e.dot) {
+        ctx.beginPath(); ctx.arc(ex, ey, r, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(ex, ey, r * 2.3, 0, Math.PI * 2); ctx.lineWidth = Math.max(1, (e.strokeW ?? 3) * u * 0.8); ctx.stroke();
+      }
+      if (e.startDot) { ctx.beginPath(); ctx.arc(sx, sy, r * 0.8, 0, Math.PI * 2); ctx.fill(); }
+      break;
+    }
     case "arrow": {
       const t = h * 0.34;
       ctx.beginPath(); ctx.moveTo(x, cy - t / 2); ctx.lineTo(x + w - h * 0.6, cy - t / 2); ctx.lineTo(x + w - h * 0.6, y);
@@ -352,9 +367,10 @@ export function renderTo(canvas: HTMLCanvasElement, doc: Doc, pixelW: number) {
 
 export type ExportType = "image/png" | "image/jpeg" | "image/webp";
 /** Full-size file (PNG, JPG or WEBP). */
-export async function exportDoc(doc: Doc, type: ExportType): Promise<Blob> {
+export async function exportDoc(doc: Doc, type: ExportType, scale = 1): Promise<Blob> {
   await loadDocImages(doc);
   const canvas = document.createElement("canvas");
-  renderTo(canvas, doc, doc.w);
+  // scale: high-resolution export (2 = twice the document size)
+  renderTo(canvas, doc, Math.round(doc.w * Math.min(3, Math.max(1, scale))));
   return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Export failed"))), type, type === "image/png" ? undefined : 0.95));
 }

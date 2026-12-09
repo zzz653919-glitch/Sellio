@@ -264,6 +264,7 @@ const SHAPES: { kind: ShapeKind; label: string }[] = [
   { kind: "star", label: "Star" }, { kind: "burst", label: "Badge" }, { kind: "heart", label: "Heart" }, { kind: "sparkle", label: "Sparkle" },
   { kind: "diamond", label: "Diamond" }, { kind: "arch", label: "Arch" }, { kind: "blob", label: "Blob" }, { kind: "line", label: "Line" },
   { kind: "arrow", label: "Arrow" }, { kind: "plus", label: "Plus" }, { kind: "dots", label: "Dots" }, { kind: "stripes", label: "Stripes" }, { kind: "wave", label: "Wave" },
+  { kind: "connector", label: "Label line" },
 ];
 const SHAPE_LABEL = Object.fromEntries(SHAPES.map((x) => [x.kind, x.label])) as Record<ShapeKind, string>;
 /** Name shown in the layer list: the element's own name, otherwise what it is (Rectangle, Circle…, a glow is "Glow"). */
@@ -277,6 +278,7 @@ function layerName(e: El, t: (k: string) => string) {
 }
 function newShape(kind: ShapeKind, color: string): ShapeEl {
   const keep = ["circle", "ring", "star", "burst", "heart", "sparkle", "plus"].includes(kind);
+  if (kind === "connector") return { id: newId(), type: "shape", shape: kind, fill: color, x: 0.4, y: 0.4, w: 0.2, h: 0.12, strokeW: 3, dot: true, name: "Label line" };
   const size = kind === "line" ? { w: 0.3, h: 0.008 } : kind === "arrow" ? { w: 0.22, h: 0.08 } : kind === "dots" || kind === "stripes" ? { w: 0.3, h: 0.3 } : kind === "wave" ? { w: 1, h: 0.2 } : { w: 0.2, h: 0.2 };
   return { id: newId(), type: "shape", shape: kind, fill: color, x: kind === "wave" ? 0 : 0.4, y: kind === "wave" ? 0.8 : 0.4, ...size, keep, strokeW: kind === "ring" ? 6 : undefined, radius: kind === "rect" ? 16 : undefined, opacity: kind === "dots" || kind === "stripes" ? 0.4 : 1, name: kind };
 }
@@ -358,7 +360,18 @@ function ShapeProps({ e, upd }: { e: ShapeEl; upd: (p: Partial<ShapeEl>, merge?:
       <FillInput label={t("Fill")} value={e.fill} onChange={(f) => upd({ fill: f }, `fill:${e.id}`)} />
       {e.shape === "rect" && <Slider label={t("Corner radius")} value={e.radius ?? 0} min={0} max={300} onChange={(v) => upd({ radius: v }, `r:${e.id}`)} />}
       {e.shape === "ring" && <Slider label={t("Thickness")} value={e.strokeW ?? 6} min={1} max={60} onChange={(v) => upd({ strokeW: v }, `sw:${e.id}`)} />}
-      <label className="flex items-center gap-2 text-xs font-semibold"><input type="checkbox" checked={Boolean(e.keep)} onChange={(x) => upd({ keep: x.target.checked })} />{t("Keep proportions")}</label>
+      {e.shape === "connector" && (
+        <div className="space-y-2" data-testid="connector-props">
+          <Slider label={t("Thickness")} value={e.strokeW ?? 3} min={1} max={20} onChange={(v) => upd({ strokeW: v }, `sw:${e.id}`)} />
+          <p className="text-xs muted">{t("Move and resize the line so its dot sits on the product part. The direction buttons choose which corner it starts from.")}</p>
+          <div className="flex flex-wrap gap-3 text-xs font-semibold">
+            <label className="flex items-center gap-2"><input type="checkbox" checked={Boolean(e.flipX)} onChange={(x) => upd({ flipX: x.target.checked })} />{t("Flip horizontally")}</label>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={Boolean(e.flipY)} onChange={(x) => upd({ flipY: x.target.checked })} />{t("Flip vertically")}</label>
+            <label className="flex items-center gap-2"><input type="checkbox" checked={Boolean(e.dot)} onChange={(x) => upd({ dot: x.target.checked })} />{t("Dot on the part")}</label>
+          </div>
+        </div>
+      )}
+      {e.shape !== "connector" && <label className="flex items-center gap-2 text-xs font-semibold"><input type="checkbox" checked={Boolean(e.keep)} onChange={(x) => upd({ keep: x.target.checked })} />{t("Keep proportions")}</label>}
     </Section>
   );
 }
